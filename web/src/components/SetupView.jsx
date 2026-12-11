@@ -115,6 +115,9 @@ export default function SetupView({ theme, onToggleTheme, initialSettings, onCom
         if (s.radius_meters) setRadiusMeters(s.radius_meters);
         if (s.window_start) setWindowStart(s.window_start);
         if (s.window_end) setWindowEnd(s.window_end);
+        if (Array.isArray(s.work_days) && s.work_days.length > 0) {
+          setWorkDays(s.work_days);
+        }
       }
     } catch (err) {
       setConnMsg({

@@ -33,24 +33,51 @@ const DAYS_OF_WEEK = [
 
 const RADIUS_PRESETS = [50, 100, 150, 250, 500];
 
-function OnboardingScreen({ onComplete }) {
+function OnboardingScreen({
+  theme = 'light',
+  onToggleTheme,
+  initialSettings,
+  onComplete,
+}) {
+  const isDark = theme === 'dark';
+
   // 1. Server connection
-  const [serverUrl, setServerUrl] = useState('http://10.3.3.88:3000');
+  const [serverUrl, setServerUrl] = useState('');
   const [apiKey, setApiKey] = useState('my_super_secret_key_123');
   const [showKey, setShowKey] = useState(false);
   const [testingConn, setTestingConn] = useState(false);
-  const [connResult, setConnResult] = useState(null); // { success: boolean, msg: string }
+  const [connResult, setConnResult] = useState(null);
 
   // 2. Workplace coordinates & geofence
-  const [workName, setWorkName] = useState('Office');
-  const [latitude, setLatitude] = useState('12.900752');
-  const [longitude, setLongitude] = useState('77.694440');
-  const [radiusMeters, setRadiusMeters] = useState(100);
+  const [workName, setWorkName] = useState(
+    initialSettings?.work_name || 'Office'
+  );
+  const [latitude, setLatitude] = useState(
+    initialSettings?.work_latitude &&
+      Number(initialSettings.work_latitude) !== 0
+      ? String(initialSettings.work_latitude)
+      : '12.900752'
+  );
+  const [longitude, setLongitude] = useState(
+    initialSettings?.work_longitude &&
+      Number(initialSettings.work_longitude) !== 0
+      ? String(initialSettings.work_longitude)
+      : '77.694440'
+  );
+  const [radiusMeters, setRadiusMeters] = useState(
+    initialSettings?.radius_meters || 100
+  );
 
   // 3. Arrival window & workdays
-  const [windowStart, setWindowStart] = useState('09:00');
-  const [windowEnd, setWindowEnd] = useState('10:00');
-  const [workDays, setWorkDays] = useState([1, 2, 3, 4, 5]);
+  const [windowStart, setWindowStart] = useState(
+    initialSettings?.window_start || '09:00'
+  );
+  const [windowEnd, setWindowEnd] = useState(
+    initialSettings?.window_end || '10:00'
+  );
+  const [workDays, setWorkDays] = useState(
+    initialSettings?.work_days || [1, 2, 3, 4, 5]
+  );
 
   // Search & GPS helpers
   const [searchQuery, setSearchQuery] = useState('');
@@ -62,14 +89,28 @@ function OnboardingScreen({ onComplete }) {
   const [finishing, setFinishing] = useState(false);
   const [submitError, setSubmitError] = useState(null);
 
+  function applyServerSettings(s) {
+    if (!s) return;
+    if (s.work_name) setWorkName(s.work_name);
+    if (Number(s.work_latitude) !== 0) setLatitude(String(s.work_latitude));
+    if (Number(s.work_longitude) !== 0) setLongitude(String(s.work_longitude));
+    if (s.radius_meters) setRadiusMeters(Number(s.radius_meters));
+    if (s.window_start) setWindowStart(s.window_start);
+    if (s.window_end) setWindowEnd(s.window_end);
+    if (Array.isArray(s.work_days) && s.work_days.length > 0) {
+      setWorkDays(s.work_days);
+    }
+  }
+
   useEffect(() => {
     getConnectionConfig().then((cfg) => {
-      if (cfg.serverUrl && cfg.serverUrl !== 'http://localhost:3000') {
-        setServerUrl(cfg.serverUrl);
-      }
-      if (cfg.apiKey) {
-        setApiKey(cfg.apiKey);
-      }
+      if (cfg.serverUrl) setServerUrl(cfg.serverUrl);
+      if (cfg.apiKey) setApiKey(cfg.apiKey);
+      fetchStatus()
+        .then((data) => applyServerSettings(data?.settings))
+        .catch(() => {
+          // Ignore if server URL is not yet reachable
+        });
     });
   }, []);
 
@@ -84,7 +125,10 @@ function OnboardingScreen({ onComplete }) {
   async function handleTestConnection() {
     const trimmedUrl = serverUrl.trim();
     if (!trimmedUrl) {
-      setConnResult({ success: false, msg: 'Please enter a server URL first.' });
+      setConnResult({
+        success: false,
+        msg: 'Please enter a server URL first.',
+      });
       return;
     }
     setTestingConn(true);
@@ -96,26 +140,13 @@ function OnboardingScreen({ onComplete }) {
       });
       setConnResult({
         success: true,
-        msg: `Connected! Server is online (${data?.settings?.work_name || 'Ready'}).`,
+        msg: `Connected (${data?.settings?.work_name || 'Server Online'}).`,
       });
-
-      // If server already has saved settings, pre-fill them
-      if (data?.settings) {
-        const s = data.settings;
-        if (s.work_name) setWorkName(s.work_name);
-        if (Number(s.work_latitude) !== 0) setLatitude(String(s.work_latitude));
-        if (Number(s.work_longitude) !== 0) setLongitude(String(s.work_longitude));
-        if (s.radius_meters) setRadiusMeters(Number(s.radius_meters));
-        if (s.window_start) setWindowStart(s.window_start);
-        if (s.window_end) setWindowEnd(s.window_end);
-        if (Array.isArray(s.work_days) && s.work_days.length > 0) {
-          setWorkDays(s.work_days);
-        }
-      }
+      applyServerSettings(data?.settings);
     } catch (err) {
       setConnResult({
         success: false,
-        msg: `Connection failed: ${err.message || 'Cannot reach server'}. Check IP and port.`,
+        msg: `Connection failed: ${err.message || 'Unable to reach server'}.`,
       });
     } finally {
       setTestingConn(false);
@@ -143,7 +174,10 @@ function OnboardingScreen({ onComplete }) {
       setLatitude(String(lat));
       setLongitude(String(lng));
     } catch (err) {
-      Alert.alert('GPS Error', err.message || 'Unable to retrieve current location.');
+      Alert.alert(
+        'GPS Error',
+        err.message || 'Unable to retrieve current location.'
+      );
     } finally {
       setLocating(false);
     }
@@ -204,17 +238,22 @@ function OnboardingScreen({ onComplete }) {
       return;
     }
 
-    if (Number.isNaN(latNum) || Number.isNaN(lngNum) || (latNum === 0 && lngNum === 0)) {
+    if (
+      Number.isNaN(latNum) ||
+      Number.isNaN(lngNum) ||
+      (latNum === 0 && lngNum === 0)
+    ) {
       setSubmitError('Please set valid workplace map coordinates.');
       setFinishing(false);
       return;
     }
 
     try {
-      // 1. Save connection config in mobile storage
-      await saveConnectionConfig({ serverUrl: trimmedUrl, apiKey: trimmedKey });
+      await saveConnectionConfig({
+        serverUrl: trimmedUrl,
+        apiKey: trimmedKey,
+      });
 
-      // 2. Save settings to the server
       const payload = {
         work_name: workName.trim() || 'Office',
         work_latitude: latNum,
@@ -227,18 +266,14 @@ function OnboardingScreen({ onComplete }) {
 
       const settingsRes = await saveSettings(payload);
 
-      // 3. Request permissions & register OS Geofence
       try {
         await syncGeofenceRegistration(settingsRes.settings);
       } catch (geoErr) {
-        // Geofence registration warning won't block onboarding completion
         console.warn('Geofence warning during setup:', geoErr);
       }
 
-      // 4. Mark onboarding completed in AsyncStorage
       await setOnboardingCompleted(true);
 
-      // 5. Trigger transition to main shell
       if (onComplete) {
         onComplete();
       }
@@ -253,72 +288,127 @@ function OnboardingScreen({ onComplete }) {
 
   return (
     <ScrollView
-      style={styles.container}
+      style={[styles.container, isDark && styles.containerDark]}
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled"
     >
       {/* Top Welcome Banner */}
-      <View style={styles.heroCard}>
-        <View style={styles.heroBadge}>
-          <Text style={styles.heroBadgeText}>INITIAL SETUP</Text>
+      <View style={[styles.card, isDark && styles.cardDark]}>
+        <View style={styles.heroHeaderRow}>
+          <View style={{ flex: 1, paddingRight: 8 }}>
+            <View
+              style={[styles.heroBadge, isDark && styles.heroBadgeDark]}
+            >
+              <Text
+                style={[
+                  styles.heroBadgeText,
+                  isDark && styles.textSecondaryDark,
+                ]}
+              >
+                INITIAL SETUP
+              </Text>
+            </View>
+            <Text style={[styles.heroTitle, isDark && styles.textPrimaryDark]}>
+              Configure Server & Workplace
+            </Text>
+            <Text style={[styles.heroSub, isDark && styles.textSecondaryDark]}>
+              Configure your server connection and office coordinates to begin
+              tracking attendance.
+            </Text>
+          </View>
+
+          {onToggleTheme && (
+            <TouchableOpacity
+              style={[styles.themeBtn, isDark && styles.outlineBtnDark]}
+              onPress={onToggleTheme}
+            >
+              <Text
+                style={[
+                  styles.themeBtnText,
+                  isDark && styles.textPrimaryDark,
+                ]}
+              >
+                {isDark ? 'Light' : 'Dark'}
+              </Text>
+            </TouchableOpacity>
+          )}
         </View>
-        <Text style={styles.heroTitle}>Configure Server & Workplace</Text>
-        <Text style={styles.heroSub}>
-          Configure your server URL and workplace map coordinates to start tracking your Work from Office (WFO) automatically.
-        </Text>
       </View>
 
       {/* Step 1: Server Connection */}
-      <View style={styles.card}>
-        <View style={styles.stepHeader}>
-          <View style={styles.stepCircle}>
-            <Text style={styles.stepNumber}>1</Text>
+      <View style={[styles.card, isDark && styles.cardDark]}>
+        <View style={[styles.stepHeader, isDark && styles.borderBottomDark]}>
+          <View style={[styles.stepCircle, isDark && styles.primaryBtnDark]}>
+            <Text
+              style={[styles.stepNumber, isDark && styles.primaryBtnTextDark]}
+            >
+              1
+            </Text>
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.cardTitle}>Server Connection</Text>
-            <Text style={styles.cardSub}>
-              Point to your computer's local IP or public URL
+            <Text style={[styles.cardTitle, isDark && styles.textPrimaryDark]}>
+              Server Connection
+            </Text>
+            <Text style={[styles.cardSub, isDark && styles.textSecondaryDark]}>
+              Point to your local LAN IP or public server URL
             </Text>
           </View>
         </View>
 
-        <Text style={styles.label}>Server Base URL</Text>
+        <Text style={[styles.label, isDark && styles.textSecondaryDark]}>
+          Server URL
+        </Text>
         <TextInput
-          style={styles.input}
+          style={[styles.input, isDark && styles.inputDark]}
           value={serverUrl}
           onChangeText={setServerUrl}
           autoCapitalize="none"
           autoCorrect={false}
-          placeholder="http://10.3.3.88:3000 or https://..."
-          placeholderTextColor="#94a3b8"
+          placeholder="http://192.168.1.50:3000 or https://..."
+          placeholderTextColor="#71717a"
         />
 
         <View style={styles.rowBetween}>
-          <Text style={styles.label}>Pre-Shared API Key</Text>
+          <Text style={[styles.label, isDark && styles.textSecondaryDark]}>
+            API Key
+          </Text>
           <TouchableOpacity onPress={() => setShowKey((v) => !v)}>
-            <Text style={styles.linkText}>{showKey ? 'Hide' : 'Show'}</Text>
+            <Text style={[styles.linkText, isDark && styles.textSecondaryDark]}>
+              {showKey ? 'Hide' : 'Show'}
+            </Text>
           </TouchableOpacity>
         </View>
         <TextInput
-          style={styles.input}
+          style={[styles.input, isDark && styles.inputDark]}
           value={apiKey}
           onChangeText={setApiKey}
           secureTextEntry={!showKey}
           autoCapitalize="none"
           autoCorrect={false}
           placeholder="my_super_secret_key_123"
-          placeholderTextColor="#94a3b8"
+          placeholderTextColor="#71717a"
         />
 
         <TouchableOpacity
-          style={[styles.outlineBtn, testingConn && styles.disabledBtn]}
+          style={[
+            styles.outlineBtn,
+            isDark && styles.outlineBtnDark,
+            testingConn && styles.disabledBtn,
+          ]}
           onPress={handleTestConnection}
           disabled={testingConn}
         >
           {testingConn ? (
-            <ActivityIndicator color="#0f172a" size="small" />
+            <ActivityIndicator
+              color={isDark ? '#f4f4f5' : '#18181b'}
+              size="small"
+            />
           ) : (
-            <Text style={styles.outlineBtnText}>Test Server Connection</Text>
+            <Text
+              style={[styles.outlineBtnText, isDark && styles.textPrimaryDark]}
+            >
+              Test Connection
+            </Text>
           )}
         </TouchableOpacity>
 
@@ -326,13 +416,21 @@ function OnboardingScreen({ onComplete }) {
           <View
             style={[
               styles.feedbackBox,
-              connResult.success ? styles.feedbackSuccess : styles.feedbackError,
+              connResult.success
+                ? isDark
+                  ? styles.feedbackSuccessDark
+                  : styles.feedbackSuccess
+                : isDark
+                  ? styles.feedbackErrorDark
+                  : styles.feedbackError,
             ]}
           >
             <Text
               style={[
                 styles.feedbackText,
-                connResult.success ? { color: '#065f46' } : { color: '#9f1239' },
+                connResult.success
+                  ? { color: isDark ? '#6ee7b7' : '#065f46' }
+                  : { color: isDark ? '#fda4af' : '#9f1239' },
               ]}
             >
               {connResult.msg}
@@ -342,96 +440,135 @@ function OnboardingScreen({ onComplete }) {
       </View>
 
       {/* Step 2: Workplace Coordinates & Map */}
-      <View style={styles.card}>
-        <View style={styles.stepHeader}>
-          <View style={styles.stepCircle}>
-            <Text style={styles.stepNumber}>2</Text>
+      <View style={[styles.card, isDark && styles.cardDark]}>
+        <View style={[styles.stepHeader, isDark && styles.borderBottomDark]}>
+          <View style={[styles.stepCircle, isDark && styles.primaryBtnDark]}>
+            <Text
+              style={[styles.stepNumber, isDark && styles.primaryBtnTextDark]}
+            >
+              2
+            </Text>
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.cardTitle}>Workplace Coordinates</Text>
-            <Text style={styles.cardSub}>
+            <Text style={[styles.cardTitle, isDark && styles.textPrimaryDark]}>
+              Workplace Coordinates (Lat & Long)
+            </Text>
+            <Text style={[styles.cardSub, isDark && styles.textSecondaryDark]}>
               Set the office pin and arrival boundary
             </Text>
           </View>
         </View>
 
-        <Text style={styles.label}>Location Name</Text>
+        <Text style={[styles.label, isDark && styles.textSecondaryDark]}>
+          Workplace Name
+        </Text>
         <TextInput
-          style={styles.input}
+          style={[styles.input, isDark && styles.inputDark]}
           value={workName}
           onChangeText={setWorkName}
-          placeholder="e.g. Office, Tech Park, Studio"
-          placeholderTextColor="#94a3b8"
+          placeholder="Office"
+          placeholderTextColor="#71717a"
         />
 
         <View style={styles.coordRow}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.label}>Latitude</Text>
+            <Text style={[styles.label, isDark && styles.textSecondaryDark]}>
+              Latitude
+            </Text>
             <TextInput
-              style={styles.input}
+              style={[styles.input, isDark && styles.inputDark]}
               value={latitude}
               onChangeText={setLatitude}
-              keyboardType="numeric"
+              keyboardType="numbers-and-punctuation"
               placeholder="12.9716"
-              placeholderTextColor="#94a3b8"
+              placeholderTextColor="#71717a"
             />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.label}>Longitude</Text>
+            <Text style={[styles.label, isDark && styles.textSecondaryDark]}>
+              Longitude
+            </Text>
             <TextInput
-              style={styles.input}
+              style={[styles.input, isDark && styles.inputDark]}
               value={longitude}
               onChangeText={setLongitude}
-              keyboardType="numeric"
+              keyboardType="numbers-and-punctuation"
               placeholder="77.5946"
-              placeholderTextColor="#94a3b8"
+              placeholderTextColor="#71717a"
             />
           </View>
         </View>
 
         <TouchableOpacity
-          style={styles.gpsBtn}
+          style={[styles.outlineBtn, isDark && styles.outlineBtnDark]}
           onPress={handleUseCurrentLocation}
           disabled={locating}
         >
           {locating ? (
-            <ActivityIndicator color="#ffffff" size="small" />
+            <ActivityIndicator
+              color={isDark ? '#f4f4f5' : '#18181b'}
+              size="small"
+            />
           ) : (
-            <Text style={styles.gpsBtnText}>Use Current GPS Location</Text>
+            <Text
+              style={[styles.outlineBtnText, isDark && styles.textPrimaryDark]}
+            >
+              Use My Location
+            </Text>
           )}
         </TouchableOpacity>
 
         {/* Address Search */}
-        <Text style={[styles.label, { marginTop: 10 }]}>Search Office Address</Text>
+        <Text
+          style={[
+            styles.label,
+            isDark && styles.textSecondaryDark,
+            { marginTop: 10 },
+          ]}
+        >
+          Search Office Address
+        </Text>
         <View style={styles.searchRow}>
           <TextInput
-            style={[styles.input, { flex: 1, marginBottom: 0 }]}
+            style={[
+              styles.input,
+              isDark && styles.inputDark,
+              { flex: 1, marginBottom: 0 },
+            ]}
             value={searchQuery}
             onChangeText={setSearchQuery}
             placeholder="Search building, street, or landmark..."
-            placeholderTextColor="#94a3b8"
+            placeholderTextColor="#71717a"
             onSubmitEditing={handleSearchPlace}
           />
           <TouchableOpacity
-            style={styles.searchBtn}
+            style={[styles.searchBtn, isDark && styles.primaryBtnDark]}
             onPress={handleSearchPlace}
             disabled={searching}
           >
-            <Text style={styles.searchBtnText}>
+            <Text
+              style={[
+                styles.searchBtnText,
+                isDark && styles.primaryBtnTextDark,
+              ]}
+            >
               {searching ? '...' : 'Search'}
             </Text>
           </TouchableOpacity>
         </View>
 
         {searchResults.length > 0 && (
-          <View style={styles.resultsBox}>
+          <View style={[styles.resultsBox, isDark && styles.resultsBoxDark]}>
             {searchResults.map((item, idx) => (
               <TouchableOpacity
                 key={String(item.place_id || idx)}
-                style={styles.resultItem}
+                style={[styles.resultItem, isDark && styles.borderBottomDark]}
                 onPress={() => handleSelectSearchResult(item)}
               >
-                <Text style={styles.resultText} numberOfLines={2}>
+                <Text
+                  style={[styles.resultText, isDark && styles.textPrimaryDark]}
+                  numberOfLines={2}
+                >
                   {item.display_name}
                 </Text>
               </TouchableOpacity>
@@ -439,8 +576,13 @@ function OnboardingScreen({ onComplete }) {
           </View>
         )}
 
-        {/* Interactive Map Picker */}
-        <Text style={[styles.label, { marginTop: 12 }]}>
+        <Text
+          style={[
+            styles.label,
+            isDark && styles.textSecondaryDark,
+            { marginTop: 12 },
+          ]}
+        >
           Interactive Map (Tap or drag pin to adjust)
         </Text>
         <View style={styles.mapContainer}>
@@ -455,8 +597,13 @@ function OnboardingScreen({ onComplete }) {
           />
         </View>
 
-        {/* Geofence Radius */}
-        <Text style={[styles.label, { marginTop: 12 }]}>
+        <Text
+          style={[
+            styles.label,
+            isDark && styles.textSecondaryDark,
+            { marginTop: 12 },
+          ]}
+        >
           Geofence Radius: {radiusMeters}m
         </Text>
         <View style={styles.chipRow}>
@@ -465,10 +612,24 @@ function OnboardingScreen({ onComplete }) {
             return (
               <TouchableOpacity
                 key={r}
-                style={[styles.chip, active && styles.chipActive]}
+                style={[
+                  styles.chip,
+                  isDark && styles.chipDark,
+                  active &&
+                    (isDark ? styles.chipActiveDark : styles.chipActive),
+                ]}
                 onPress={() => setRadiusMeters(r)}
               >
-                <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                <Text
+                  style={[
+                    styles.chipText,
+                    isDark && styles.textSecondaryDark,
+                    active &&
+                      (isDark
+                        ? styles.chipTextActiveDark
+                        : styles.chipTextActive),
+                  ]}
+                >
                   {r}m
                 </Text>
               </TouchableOpacity>
@@ -478,14 +639,20 @@ function OnboardingScreen({ onComplete }) {
       </View>
 
       {/* Step 3: Arrival Window & Workdays */}
-      <View style={styles.card}>
-        <View style={styles.stepHeader}>
-          <View style={styles.stepCircle}>
-            <Text style={styles.stepNumber}>3</Text>
+      <View style={[styles.card, isDark && styles.cardDark]}>
+        <View style={[styles.stepHeader, isDark && styles.borderBottomDark]}>
+          <View style={[styles.stepCircle, isDark && styles.primaryBtnDark]}>
+            <Text
+              style={[styles.stepNumber, isDark && styles.primaryBtnTextDark]}
+            >
+              3
+            </Text>
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.cardTitle}>Arrival Window & Workdays</Text>
-            <Text style={styles.cardSub}>
+            <Text style={[styles.cardTitle, isDark && styles.textPrimaryDark]}>
+              Arrival Window & Workdays
+            </Text>
+            <Text style={[styles.cardSub, isDark && styles.textSecondaryDark]}>
               Arrivals by window end qualify as WFO
             </Text>
           </View>
@@ -493,38 +660,58 @@ function OnboardingScreen({ onComplete }) {
 
         <View style={styles.coordRow}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.label}>Window Start (24h)</Text>
+            <Text style={[styles.label, isDark && styles.textSecondaryDark]}>
+              Window Start (24h)
+            </Text>
             <TextInput
-              style={styles.input}
+              style={[styles.input, isDark && styles.inputDark]}
               value={windowStart}
               onChangeText={setWindowStart}
               placeholder="09:00"
-              placeholderTextColor="#94a3b8"
+              placeholderTextColor="#71717a"
             />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.label}>Window End (24h)</Text>
+            <Text style={[styles.label, isDark && styles.textSecondaryDark]}>
+              Window End (Cutoff)
+            </Text>
             <TextInput
-              style={styles.input}
+              style={[styles.input, isDark && styles.inputDark]}
               value={windowEnd}
               onChangeText={setWindowEnd}
               placeholder="10:00"
-              placeholderTextColor="#94a3b8"
+              placeholderTextColor="#71717a"
             />
           </View>
         </View>
 
-        <Text style={styles.label}>Working Days</Text>
+        <Text style={[styles.label, isDark && styles.textSecondaryDark]}>
+          Working Days
+        </Text>
         <View style={styles.chipRow}>
           {DAYS_OF_WEEK.map((d) => {
             const active = workDays.includes(d.id);
             return (
               <TouchableOpacity
                 key={d.id}
-                style={[styles.chip, active && styles.chipActive]}
+                style={[
+                  styles.chip,
+                  isDark && styles.chipDark,
+                  active &&
+                    (isDark ? styles.chipActiveDark : styles.chipActive),
+                ]}
                 onPress={() => toggleWorkDay(d.id)}
               >
-                <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                <Text
+                  style={[
+                    styles.chipText,
+                    isDark && styles.textSecondaryDark,
+                    active &&
+                      (isDark
+                        ? styles.chipTextActiveDark
+                        : styles.chipTextActive),
+                  ]}
+                >
                   {d.label}
                 </Text>
               </TouchableOpacity>
@@ -533,25 +720,47 @@ function OnboardingScreen({ onComplete }) {
         </View>
       </View>
 
-      {/* Error message if final submission fails */}
       {submitError && (
-        <View style={[styles.feedbackBox, styles.feedbackError]}>
-          <Text style={[styles.feedbackText, { color: '#9f1239' }]}>
+        <View
+          style={[
+            styles.feedbackBox,
+            isDark ? styles.feedbackErrorDark : styles.feedbackError,
+          ]}
+        >
+          <Text
+            style={[
+              styles.feedbackText,
+              { color: isDark ? '#fda4af' : '#9f1239' },
+            ]}
+          >
             {submitError}
           </Text>
         </View>
       )}
 
-      {/* Final Action Button */}
       <TouchableOpacity
-        style={[styles.finishBtn, finishing && styles.disabledBtn]}
+        style={[
+          styles.finishBtn,
+          isDark && styles.primaryBtnDark,
+          finishing && styles.disabledBtn,
+        ]}
         onPress={handleCompleteSetup}
         disabled={finishing}
       >
         {finishing ? (
-          <ActivityIndicator color="#ffffff" size="small" />
+          <ActivityIndicator
+            color={isDark ? '#09090b' : '#ffffff'}
+            size="small"
+          />
         ) : (
-          <Text style={styles.finishBtnText}>Complete Setup & Continue</Text>
+          <Text
+            style={[
+              styles.finishBtnText,
+              isDark && styles.primaryBtnTextDark,
+            ]}
+          >
+            Complete Setup & Continue
+          </Text>
         )}
       </TouchableOpacity>
     </ScrollView>
@@ -561,88 +770,118 @@ function OnboardingScreen({ onComplete }) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#fafafa',
+  },
+  containerDark: {
+    backgroundColor: '#09090b',
   },
   content: {
-    padding: 16,
+    padding: 14,
     paddingBottom: 40,
-    gap: 16,
-  },
-  heroCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 12,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-  },
-  heroBadge: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#f1f5f9',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    marginBottom: 8,
-  },
-  heroBadgeText: {
-    color: '#334155',
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.6,
-  },
-  heroTitle: {
-    color: '#0f172a',
-    fontSize: 19,
-    fontWeight: '700',
-  },
-  heroSub: {
-    color: '#64748b',
-    fontSize: 12,
-    marginTop: 4,
-    lineHeight: 18,
+    gap: 12,
   },
   card: {
     backgroundColor: '#ffffff',
-    borderRadius: 12,
-    padding: 16,
+    borderRadius: 8,
+    padding: 15,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#e4e4e7',
+  },
+  cardDark: {
+    backgroundColor: '#18181b',
+    borderColor: '#27272a',
+  },
+  textPrimaryDark: {
+    color: '#f4f4f5',
+  },
+  textSecondaryDark: {
+    color: '#a1a1aa',
+  },
+  heroHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+  },
+  heroBadge: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#f4f4f5',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 4,
+    marginBottom: 8,
+  },
+  heroBadgeDark: {
+    backgroundColor: '#27272a',
+  },
+  heroBadgeText: {
+    color: '#52525b',
+    fontSize: 10,
+    fontWeight: '600',
+    letterSpacing: 0.6,
+  },
+  heroTitle: {
+    color: '#18181b',
+    fontSize: 17,
+    fontWeight: '600',
+  },
+  heroSub: {
+    color: '#71717a',
+    fontSize: 12,
+    marginTop: 4,
+    lineHeight: 17,
+  },
+  themeBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 5,
+    borderWidth: 1,
+    borderColor: '#e4e4e7',
+    backgroundColor: '#fafafa',
+  },
+  themeBtnText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#3f3f46',
   },
   stepHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    marginBottom: 14,
+    marginBottom: 12,
     paddingBottom: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
+    borderBottomColor: '#f4f4f5',
+  },
+  borderBottomDark: {
+    borderBottomColor: '#27272a',
   },
   stepCircle: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: '#0f172a',
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#18181b',
     alignItems: 'center',
     justifyContent: 'center',
   },
   stepNumber: {
     color: '#ffffff',
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '700',
   },
   cardTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#0f172a',
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#18181b',
   },
   cardSub: {
     fontSize: 11,
-    color: '#64748b',
+    color: '#71717a',
     marginTop: 1,
   },
   label: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '600',
-    color: '#475569',
+    color: '#52525b',
     marginBottom: 4,
   },
   rowBetween: {
@@ -651,128 +890,144 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   linkText: {
-    fontSize: 12,
-    color: '#334155',
+    fontSize: 11,
+    color: '#52525b',
     fontWeight: '600',
   },
   input: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#fafafa',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
+    borderColor: '#e4e4e7',
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
     fontSize: 13,
-    color: '#0f172a',
+    color: '#18181b',
     marginBottom: 10,
+  },
+  inputDark: {
+    backgroundColor: '#09090b',
+    borderColor: '#3f3f46',
+    color: '#f4f4f5',
   },
   coordRow: {
     flexDirection: 'row',
-    gap: 10,
-  },
-  gpsBtn: {
-    backgroundColor: '#0f172a',
-    borderRadius: 8,
-    paddingVertical: 10,
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  gpsBtnText: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '600',
+    gap: 8,
   },
   outlineBtn: {
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 8,
-    paddingVertical: 10,
+    borderColor: '#d4d4d8',
+    borderRadius: 6,
+    paddingVertical: 9,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#ffffff',
   },
+  outlineBtnDark: {
+    borderColor: '#3f3f46',
+    backgroundColor: '#09090b',
+  },
   outlineBtnText: {
-    color: '#0f172a',
-    fontSize: 13,
+    color: '#18181b',
+    fontSize: 12,
     fontWeight: '600',
   },
   searchRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 6,
     marginBottom: 10,
   },
   searchBtn: {
-    backgroundColor: '#0f172a',
-    borderRadius: 8,
+    backgroundColor: '#18181b',
+    borderRadius: 6,
     paddingHorizontal: 14,
     justifyContent: 'center',
   },
   searchBtnText: {
     color: '#ffffff',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '600',
   },
   resultsBox: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#fafafa',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 8,
+    borderColor: '#e4e4e7',
+    borderRadius: 6,
     overflow: 'hidden',
     marginBottom: 10,
+  },
+  resultsBoxDark: {
+    backgroundColor: '#09090b',
+    borderColor: '#27272a',
   },
   resultItem: {
     padding: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
+    borderBottomColor: '#f4f4f5',
   },
   resultText: {
-    fontSize: 12,
-    color: '#1e293b',
+    fontSize: 11,
+    color: '#27272a',
   },
   mapContainer: {
     height: 220,
-    borderRadius: 10,
+    borderRadius: 8,
     overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
   },
   chipRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: 6,
     marginTop: 4,
   },
   chip: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     paddingVertical: 6,
-    borderRadius: 6,
+    borderRadius: 5,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    backgroundColor: '#f8fafc',
+    borderColor: '#e4e4e7',
+    backgroundColor: '#fafafa',
+  },
+  chipDark: {
+    borderColor: '#3f3f46',
+    backgroundColor: '#09090b',
   },
   chipActive: {
-    backgroundColor: '#0f172a',
-    borderColor: '#0f172a',
+    backgroundColor: '#18181b',
+    borderColor: '#18181b',
+  },
+  chipActiveDark: {
+    backgroundColor: '#f4f4f5',
+    borderColor: '#f4f4f5',
   },
   chipText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '600',
-    color: '#475569',
+    color: '#52525b',
   },
   chipTextActive: {
     color: '#ffffff',
   },
+  chipTextActiveDark: {
+    color: '#09090b',
+  },
+  primaryBtnDark: {
+    backgroundColor: '#f4f4f5',
+  },
+  primaryBtnTextDark: {
+    color: '#09090b',
+  },
   finishBtn: {
-    backgroundColor: '#0f172a',
-    borderRadius: 10,
-    paddingVertical: 14,
+    backgroundColor: '#18181b',
+    borderRadius: 6,
+    paddingVertical: 13,
     alignItems: 'center',
     justifyContent: 'center',
   },
   finishBtnText: {
     color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: 13,
+    fontWeight: '600',
   },
   disabledBtn: {
     opacity: 0.6,
@@ -780,20 +1035,27 @@ const styles = StyleSheet.create({
   feedbackBox: {
     marginTop: 10,
     padding: 10,
-    borderRadius: 10,
+    borderRadius: 6,
+    borderWidth: 1,
   },
   feedbackSuccess: {
     backgroundColor: '#ecfdf5',
-    borderWidth: 1,
     borderColor: '#a7f3d0',
+  },
+  feedbackSuccessDark: {
+    backgroundColor: 'rgba(6,78,59,0.35)',
+    borderColor: 'rgba(16,185,129,0.45)',
   },
   feedbackError: {
     backgroundColor: '#fff1f2',
-    borderWidth: 1,
     borderColor: '#fecdd3',
   },
+  feedbackErrorDark: {
+    backgroundColor: 'rgba(136,19,55,0.3)',
+    borderColor: 'rgba(244,63,94,0.45)',
+  },
   feedbackText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '600',
   },
 });

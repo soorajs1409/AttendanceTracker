@@ -1,5 +1,5 @@
 const React = require('react');
-const { useState, useEffect, useCallback } = React;
+const { useState, useEffect, useCallback, useMemo } = React;
 const {
   View,
   Text,
@@ -12,16 +12,17 @@ const {
 const {
   fetchHistory,
   setDayAttendance,
-  formatTime12h,
+  formatTime24h,
   formatDateReadable,
 } = require('../api');
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const STATUS_OPTIONS = [
   { id: 'WFO', label: 'WFO (Office)' },
-  { id: 'WFH', label: 'WFH (Home)' },
-  { id: 'LEAVE', label: 'Leave' },
+  { id: 'WFH', label: 'WFH (Remote)' },
   { id: 'HOLIDAY', label: 'Public Holiday' },
+  { id: 'LEAVE', label: 'Leave' },
+  { id: '', label: 'On-Call / Note Only' },
 ];
 
 function shiftMonth(monthStr, delta) {
@@ -36,27 +37,35 @@ function formatMonthLabel(monthStr) {
   return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 }
 
-function HistoryScreen({ statusData, onRefreshStatus }) {
+function HistoryScreen({ statusData, onRefreshStatus, theme = 'light' }) {
+  const isDark = theme === 'dark';
   const todayDateStr =
     statusData?.today?.date || new Date().toISOString().slice(0, 10);
   const defaultMonth = todayDateStr.slice(0, 7);
 
   const [month, setMonth] = useState(defaultMonth);
   const [records, setRecords] = useState([]);
+  const [availableMonthsList, setAvailableMonthsList] = useState([]);
   const [summary, setSummary] = useState({
     total_working_days: 0,
     wfo: 0,
     wfh: 0,
     leave: 0,
     holiday: 0,
+    nsa_count: 0,
+    on_call_count: 0,
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   const [selectedDate, setSelectedDate] = useState(todayDateStr);
   const [editStatus, setEditStatus] = useState('WFO');
-  const [editTime, setEditTime] = useState('09:00');
+  const [editTimeIn, setEditTimeIn] = useState('12:00');
+  const [editTimeOut, setEditTimeOut] = useState('22:00');
+  const [editNsa, setEditNsa] = useState(false);
+  const [editOnCall, setEditOnCall] = useState(false);
   const [editNote, setEditNote] = useState('');
+  const [editRemarks, setEditRemarks] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState(null);
 
@@ -66,6 +75,7 @@ function HistoryScreen({ statusData, onRefreshStatus }) {
     try {
       const data = await fetchHistory(targetMonth);
       setRecords(data.records || []);
+      setAvailableMonthsList(data.available_months || []);
       setSummary(
         data.summary || {
           total_working_days: 0,
@@ -73,10 +83,12 @@ function HistoryScreen({ statusData, onRefreshStatus }) {
           wfh: 0,
           leave: 0,
           holiday: 0,
+          nsa_count: 0,
+          on_call_count: 0,
         }
       );
     } catch (err) {
-      setError(err.message || 'Failed to load monthly history.');
+      setError(err.message || 'Failed to load monthly attendance history.');
     } finally {
       setLoading(false);
     }
@@ -86,25 +98,44 @@ function HistoryScreen({ statusData, onRefreshStatus }) {
     loadMonth(month);
   }, [month, loadMonth]);
 
-  const recordMap = {};
-  for (const r of records) {
-    recordMap[r.date] = r;
-  }
+  const monthChoices = useMemo(() => {
+    const set = new Set([defaultMonth, month, ...availableMonthsList]);
+    return Array.from(set).filter(Boolean).sort();
+  }, [defaultMonth, month, availableMonthsList]);
+
+  const recordMap = useMemo(() => {
+    const map = {};
+    for (const r of records) {
+      map[r.date] = r;
+    }
+    return map;
+  }, [records]);
 
   useEffect(() => {
     const existing = recordMap[selectedDate];
     setSaveMsg(null);
     if (existing) {
-      setEditStatus(existing.status || 'WFO');
-      setEditTime((existing.check_in_time || '09:00').slice(0, 5));
+      setEditStatus(existing.status || '');
+      setEditTimeIn(
+        existing.check_in_time ? existing.check_in_time.slice(0, 5) : ''
+      );
+      setEditTimeOut(
+        existing.check_out_time ? existing.check_out_time.slice(0, 5) : ''
+      );
+      setEditNsa(Boolean(existing.nsa));
+      setEditOnCall(Boolean(existing.on_call));
       setEditNote(existing.notes || '');
+      setEditRemarks(existing.remarks || '');
     } else {
       setEditStatus('WFO');
-      setEditTime(statusData?.settings?.window_start || '09:00');
+      setEditTimeIn(statusData?.settings?.window_start || '09:00');
+      setEditTimeOut('');
+      setEditNsa(false);
+      setEditOnCall(false);
       setEditNote('');
+      setEditRemarks('');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedDate, records]);
+  }, [selectedDate, recordMap, statusData]);
 
   const [yearNum, monthNum] = month.split('-').map(Number);
   const firstDayDow = new Date(yearNum, monthNum - 1, 1).getDay();
@@ -146,22 +177,24 @@ function HistoryScreen({ statusData, onRefreshStatus }) {
     setSaveMsg(null);
     try {
       await setDayAttendance(selectedDate, {
-        status: editStatus,
-        time: editStatus === 'WFO' ? editTime : null,
+        status: editStatus || null,
+        time: editTimeIn.trim() || null,
+        check_out_time: editTimeOut.trim() || null,
+        nsa: editNsa,
+        on_call: editOnCall,
         notes: editNote.trim() || null,
+        remarks: editRemarks.trim() || null,
       });
       setSaveMsg({
         type: 'success',
-        text: `Marked ${selectedDate} as ${
-          editStatus === 'HOLIDAY' ? 'Public Holiday' : editStatus
-        }.`,
+        text: `Saved ${selectedDate}.`,
       });
       await loadMonth(month);
       if (onRefreshStatus) await onRefreshStatus();
     } catch (err) {
       setSaveMsg({
         type: 'error',
-        text: err.message || 'Failed to save entry.',
+        text: err.message || 'Failed to update date record.',
       });
     } finally {
       setSaving(false);
@@ -182,7 +215,7 @@ function HistoryScreen({ statusData, onRefreshStatus }) {
     } catch (err) {
       setSaveMsg({
         type: 'error',
-        text: err.message || 'Failed to clear entry.',
+        text: err.message || 'Failed to clear day.',
       });
     } finally {
       setSaving(false);
@@ -190,80 +223,207 @@ function HistoryScreen({ statusData, onRefreshStatus }) {
   }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={[styles.container, isDark && styles.containerDark]}
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+    >
       {/* Month Switcher Header */}
-      <View style={styles.monthHeader}>
-        <View style={{ flex: 1, paddingRight: 8 }}>
-          <Text style={styles.monthTitle}>{formatMonthLabel(month)}</Text>
-          <Text style={styles.monthSub}>
-            Select any date to record WFO, WFH, Leave, or Public Holiday
-          </Text>
+      <View style={[styles.card, isDark && styles.cardDark]}>
+        <View style={styles.monthHeaderTop}>
+          <View style={{ flex: 1, paddingRight: 8 }}>
+            <Text style={[styles.monthTitle, isDark && styles.textPrimaryDark]}>
+              {formatMonthLabel(month)}
+            </Text>
+            <Text style={[styles.monthSub, isDark && styles.textSecondaryDark]}>
+              Select a date to view or update WFO, WFH, Public Holiday, Leave,
+              NSA, and On-Call details
+            </Text>
+          </View>
+
+          <View style={styles.navGroup}>
+            <TouchableOpacity
+              style={[styles.navBtn, isDark && styles.navBtnDark]}
+              onPress={() => setMonth(shiftMonth(month, -1))}
+            >
+              <Text
+                style={[styles.navBtnText, isDark && styles.textPrimaryDark]}
+              >
+                Prev
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.navBtn, isDark && styles.navBtnDark]}
+              onPress={() => setMonth(shiftMonth(month, 1))}
+            >
+              <Text
+                style={[styles.navBtnText, isDark && styles.textPrimaryDark]}
+              >
+                Next
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
-        <View style={styles.navGroup}>
-          <TouchableOpacity
-            style={styles.navBtn}
-            onPress={() => setMonth(shiftMonth(month, -1))}
-          >
-            <Text style={styles.navBtnText}>‹</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.todayBtn}
-            onPress={() => {
-              setMonth(defaultMonth);
-              setSelectedDate(todayDateStr);
-            }}
-          >
-            <Text style={styles.todayBtnText}>Current</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.navBtn}
-            onPress={() => setMonth(shiftMonth(month, 1))}
-          >
-            <Text style={styles.navBtnText}>›</Text>
-          </TouchableOpacity>
-        </View>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={{ marginTop: 10 }}
+          contentContainerStyle={{ gap: 6, alignItems: 'center' }}
+        >
+          {month !== defaultMonth && (
+            <TouchableOpacity
+              style={[styles.monthChip, isDark && styles.monthChipDark]}
+              onPress={() => {
+                setMonth(defaultMonth);
+                setSelectedDate(todayDateStr);
+              }}
+            >
+              <Text
+                style={[
+                  styles.monthChipText,
+                  isDark && styles.textPrimaryDark,
+                ]}
+              >
+                Current
+              </Text>
+            </TouchableOpacity>
+          )}
+          {monthChoices.map((mStr) => {
+            const active = mStr === month;
+            return (
+              <TouchableOpacity
+                key={mStr}
+                style={[
+                  styles.monthChip,
+                  isDark && styles.monthChipDark,
+                  active &&
+                    (isDark
+                      ? styles.monthChipActiveDark
+                      : styles.monthChipActive),
+                ]}
+                onPress={() => setMonth(mStr)}
+              >
+                <Text
+                  style={[
+                    styles.monthChipText,
+                    isDark && styles.textSecondaryDark,
+                    active &&
+                      (isDark
+                        ? styles.monthChipTextActiveDark
+                        : styles.monthChipTextActive),
+                  ]}
+                >
+                  {formatMonthLabel(mStr)}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
       </View>
 
-      {/* Summary Stats Row: WFO, WFH, Leave, Public Holidays */}
+      {/* Unified 6-Metric Summary Strip */}
       <View style={styles.statsGrid}>
-        <View style={styles.statCard}>
-          <Text style={styles.statLabel}>WFO</Text>
-          <Text style={[styles.statValue, { color: '#2563eb' }]}>
+        <View style={[styles.statCard, isDark && styles.cardDark]}>
+          <Text style={[styles.statLabel, isDark && styles.textSecondaryDark]}>
+            WORKING
+          </Text>
+          <Text style={[styles.statValue, isDark && styles.textPrimaryDark]}>
+            {summary.total_working_days || 0}
+          </Text>
+        </View>
+        <View style={[styles.statCard, isDark && styles.cardDark]}>
+          <Text style={[styles.statLabel, isDark && styles.textSecondaryDark]}>
+            WFO
+          </Text>
+          <Text
+            style={[
+              styles.statValue,
+              { color: isDark ? '#60a5fa' : '#2563eb' },
+            ]}
+          >
             {summary.wfo || 0}
           </Text>
         </View>
-        <View style={styles.statCard}>
-          <Text style={styles.statLabel}>WFH</Text>
-          <Text style={[styles.statValue, { color: '#059669' }]}>
+        <View style={[styles.statCard, isDark && styles.cardDark]}>
+          <Text style={[styles.statLabel, isDark && styles.textSecondaryDark]}>
+            WFH
+          </Text>
+          <Text
+            style={[
+              styles.statValue,
+              { color: isDark ? '#34d399' : '#059669' },
+            ]}
+          >
             {summary.wfh || 0}
           </Text>
         </View>
-        <View style={styles.statCard}>
-          <Text style={styles.statLabel}>LEAVE</Text>
-          <Text style={[styles.statValue, { color: '#e11d48' }]}>
+        <View style={[styles.statCard, isDark && styles.cardDark]}>
+          <Text style={[styles.statLabel, isDark && styles.textSecondaryDark]}>
+            HOLIDAY
+          </Text>
+          <Text
+            style={[
+              styles.statValue,
+              { color: isDark ? '#a78bfa' : '#7c3aed' },
+            ]}
+          >
+            {summary.holiday || 0}
+          </Text>
+        </View>
+        <View style={[styles.statCard, isDark && styles.cardDark]}>
+          <Text style={[styles.statLabel, isDark && styles.textSecondaryDark]}>
+            LEAVE
+          </Text>
+          <Text
+            style={[
+              styles.statValue,
+              { color: isDark ? '#fb7185' : '#e11d48' },
+            ]}
+          >
             {summary.leave || 0}
           </Text>
         </View>
-        <View style={styles.statCard}>
-          <Text style={styles.statLabel}>HOLIDAYS</Text>
-          <Text style={[styles.statValue, { color: '#7c3aed' }]}>
-            {summary.holiday || 0}
+        <View style={[styles.statCard, isDark && styles.cardDark]}>
+          <Text style={[styles.statLabel, isDark && styles.textSecondaryDark]}>
+            NSA / ON CALL
+          </Text>
+          <Text style={[styles.statValue, isDark && styles.textPrimaryDark]}>
+            {summary.nsa_count || 0}
+            <Text style={{ color: isDark ? '#52525b' : '#d4d4d8' }}> / </Text>
+            <Text style={{ color: isDark ? '#fbbf24' : '#d97706' }}>
+              {summary.on_call_count || 0}
+            </Text>
           </Text>
         </View>
       </View>
 
       {error ? (
-        <View style={styles.errorBox}>
-          <Text style={styles.errorText}>{error}</Text>
+        <View
+          style={[
+            styles.feedbackBox,
+            isDark ? styles.feedbackErrorDark : styles.feedbackError,
+          ]}
+        >
+          <Text
+            style={[
+              styles.feedbackText,
+              { color: isDark ? '#fda4af' : '#9f1239' },
+            ]}
+          >
+            {error}
+          </Text>
         </View>
       ) : null}
 
       {/* Calendar Grid Card */}
-      <View style={styles.card}>
+      <View style={[styles.card, isDark && styles.cardDark]}>
         <View style={styles.weekHeaderRow}>
           {WEEKDAYS.map((d) => (
-            <Text key={d} style={styles.weekHeaderText}>
+            <Text
+              key={d}
+              style={[styles.weekHeaderText, isDark && styles.textSecondaryDark]}
+            >
               {d}
             </Text>
           ))}
@@ -271,7 +431,7 @@ function HistoryScreen({ statusData, onRefreshStatus }) {
 
         {loading ? (
           <View style={{ paddingVertical: 28 }}>
-            <ActivityIndicator color="#0f172a" />
+            <ActivityIndicator color={isDark ? '#f4f4f5' : '#18181b'} />
           </View>
         ) : (
           rows.map((row, rIdx) => (
@@ -288,21 +448,47 @@ function HistoryScreen({ statusData, onRefreshStatus }) {
 
                 const isSelected = cell.dateStr === selectedDate;
                 let dotColor = null;
-                let cellBg = cell.isWeekend ? '#f8fafc' : '#f1f5f9';
+                let cellBg = cell.isWeekend
+                  ? isDark
+                    ? '#09090b'
+                    : '#fafafa'
+                  : isDark
+                    ? '#27272a'
+                    : '#f4f4f5';
+                let cellBorder = 'transparent';
+                let numColor = cell.isWeekend
+                  ? isDark
+                    ? '#52525b'
+                    : '#a1a1aa'
+                  : isDark
+                    ? '#e4e4e7'
+                    : '#27272a';
 
                 if (cell.rec) {
                   if (cell.rec.status === 'WFO') {
-                    dotColor = '#2563eb';
-                    cellBg = '#eff6ff';
+                    dotColor = isDark ? '#60a5fa' : '#2563eb';
+                    cellBg = isDark ? 'rgba(37,99,235,0.2)' : '#eff6ff';
+                    cellBorder = isDark ? 'rgba(59,130,246,0.4)' : '#bfdbfe';
+                    numColor = isDark ? '#bfdbfe' : '#1e3a8a';
                   } else if (cell.rec.status === 'WFH') {
-                    dotColor = '#059669';
-                    cellBg = '#ecfdf5';
+                    dotColor = isDark ? '#34d399' : '#059669';
+                    cellBg = isDark ? 'rgba(5,150,105,0.2)' : '#ecfdf5';
+                    cellBorder = isDark ? 'rgba(16,185,129,0.4)' : '#a7f3d0';
+                    numColor = isDark ? '#a7f3d0' : '#064e3b';
                   } else if (cell.rec.status === 'LEAVE') {
-                    dotColor = '#e11d48';
-                    cellBg = '#fff1f2';
+                    dotColor = isDark ? '#fb7185' : '#e11d48';
+                    cellBg = isDark ? 'rgba(225,29,72,0.2)' : '#fff1f2';
+                    cellBorder = isDark ? 'rgba(244,63,94,0.4)' : '#fecdd3';
+                    numColor = isDark ? '#fecdd3' : '#881337';
                   } else if (cell.rec.status === 'HOLIDAY') {
-                    dotColor = '#7c3aed';
-                    cellBg = '#f5f3ff';
+                    dotColor = isDark ? '#a78bfa' : '#7c3aed';
+                    cellBg = isDark ? 'rgba(124,58,237,0.2)' : '#f5f3ff';
+                    cellBorder = isDark ? 'rgba(139,92,246,0.4)' : '#ddd6fe';
+                    numColor = isDark ? '#ddd6fe' : '#4c1d95';
+                  } else if (cell.rec.on_call || cell.rec.notes) {
+                    cellBg = isDark ? 'rgba(217,119,6,0.2)' : '#fffbeb';
+                    cellBorder = isDark ? 'rgba(245,158,11,0.4)' : '#fde68a';
+                    numColor = isDark ? '#fde68a' : '#78350f';
                   }
                 }
 
@@ -311,20 +497,33 @@ function HistoryScreen({ statusData, onRefreshStatus }) {
                     key={cell.dateStr}
                     style={[
                       styles.dayCell,
-                      { backgroundColor: cellBg },
-                      isSelected && styles.dayCellSelected,
+                      { backgroundColor: cellBg, borderColor: cellBorder },
+                      isSelected && {
+                        borderColor: isDark ? '#f4f4f5' : '#18181b',
+                        borderWidth: 2,
+                      },
                     ]}
                     onPress={() => setSelectedDate(cell.dateStr)}
                   >
-                    <Text
-                      style={[
-                        styles.dayNumber,
-                        cell.isWeekend && !cell.rec && { color: '#94a3b8' },
-                        cell.isToday && styles.dayNumberToday,
-                      ]}
-                    >
-                      {cell.day}
-                    </Text>
+                    <View style={styles.cellTopRow}>
+                      <Text
+                        style={[
+                          styles.dayNumber,
+                          { color: numColor },
+                          cell.isToday && styles.dayNumberToday,
+                        ]}
+                      >
+                        {cell.day}
+                      </Text>
+                      {Boolean(cell.rec?.on_call) && (
+                        <View
+                          style={[
+                            styles.onCallDot,
+                            { backgroundColor: '#f59e0b' },
+                          ]}
+                        />
+                      )}
+                    </View>
                     {dotColor ? (
                       <View
                         style={[styles.dot, { backgroundColor: dotColor }]}
@@ -340,94 +539,201 @@ function HistoryScreen({ statusData, onRefreshStatus }) {
         )}
 
         {/* Legend */}
-        <View style={styles.legendRow}>
+        <View style={[styles.legendRow, isDark && styles.borderTopDark]}>
           <View style={styles.legendItem}>
-            <View style={[styles.dot, { backgroundColor: '#2563eb' }]} />
-            <Text style={styles.legendText}>WFO</Text>
+            <View
+              style={[
+                styles.dot,
+                { backgroundColor: isDark ? '#60a5fa' : '#2563eb' },
+              ]}
+            />
+            <Text style={[styles.legendText, isDark && styles.textSecondaryDark]}>
+              WFO
+            </Text>
           </View>
           <View style={styles.legendItem}>
-            <View style={[styles.dot, { backgroundColor: '#059669' }]} />
-            <Text style={styles.legendText}>WFH</Text>
+            <View
+              style={[
+                styles.dot,
+                { backgroundColor: isDark ? '#34d399' : '#059669' },
+              ]}
+            />
+            <Text style={[styles.legendText, isDark && styles.textSecondaryDark]}>
+              WFH
+            </Text>
           </View>
           <View style={styles.legendItem}>
-            <View style={[styles.dot, { backgroundColor: '#e11d48' }]} />
-            <Text style={styles.legendText}>Leave</Text>
+            <View
+              style={[
+                styles.dot,
+                { backgroundColor: isDark ? '#a78bfa' : '#7c3aed' },
+              ]}
+            />
+            <Text style={[styles.legendText, isDark && styles.textSecondaryDark]}>
+              Public Holiday
+            </Text>
           </View>
           <View style={styles.legendItem}>
-            <View style={[styles.dot, { backgroundColor: '#7c3aed' }]} />
-            <Text style={styles.legendText}>Public Holiday</Text>
+            <View
+              style={[
+                styles.dot,
+                { backgroundColor: isDark ? '#fb7185' : '#e11d48' },
+              ]}
+            />
+            <Text style={[styles.legendText, isDark && styles.textSecondaryDark]}>
+              Leave
+            </Text>
+          </View>
+          <View style={styles.legendItem}>
+            <View style={[styles.dot, { backgroundColor: '#f59e0b' }]} />
+            <Text style={[styles.legendText, isDark && styles.textSecondaryDark]}>
+              On Call
+            </Text>
           </View>
         </View>
       </View>
 
-      {/* Selected Day Inspector & Manual Override Card */}
-      <View style={styles.card}>
-        <Text style={styles.inspectorLabel}>SELECTED DATE</Text>
-        <Text style={styles.inspectorDate}>
+      {/* Selected Day Inspector & Full Editor Card */}
+      <View style={[styles.card, isDark && styles.cardDark]}>
+        <Text
+          style={[styles.inspectorLabel, isDark && styles.textSecondaryDark]}
+        >
+          SELECTED DATE
+        </Text>
+        <Text style={[styles.inspectorDate, isDark && styles.textPrimaryDark]}>
           {formatDateReadable(selectedDate)}
         </Text>
 
         {selectedRecord ? (
-          <View style={styles.recordDetailBox}>
+          <View
+            style={[
+              styles.recordDetailBox,
+              isDark && styles.recordDetailBoxDark,
+            ]}
+          >
             <View style={styles.detailRow}>
-              <Text style={styles.detailKey}>Status</Text>
-              <Text style={styles.detailVal}>
+              <Text
+                style={[styles.detailKey, isDark && styles.textSecondaryDark]}
+              >
+                Category
+              </Text>
+              <Text
+                style={[styles.detailVal, isDark && styles.textPrimaryDark]}
+              >
                 {selectedRecord.status === 'HOLIDAY'
-                  ? 'PUBLIC HOLIDAY'
-                  : selectedRecord.status}
+                  ? 'Public Holiday'
+                  : selectedRecord.status || 'On-Call / Note'}
               </Text>
             </View>
-            {selectedRecord.check_in_time ? (
+            {(selectedRecord.check_in_time ||
+              selectedRecord.check_out_time) && (
               <View style={styles.detailRow}>
-                <Text style={styles.detailKey}>Check-In Time</Text>
-                <Text style={styles.detailVal}>
-                  {formatTime12h(selectedRecord.check_in_time)}
+                <Text
+                  style={[styles.detailKey, isDark && styles.textSecondaryDark]}
+                >
+                  Login / Logout
+                </Text>
+                <Text
+                  style={[styles.detailVal, isDark && styles.textPrimaryDark]}
+                >
+                  {formatTime24h(selectedRecord.check_in_time)} –{' '}
+                  {formatTime24h(selectedRecord.check_out_time)}
                 </Text>
               </View>
-            ) : null}
+            )}
             <View style={styles.detailRow}>
-              <Text style={styles.detailKey}>Source</Text>
-              <Text style={styles.detailVal}>
-                {selectedRecord.trigger_type || 'MANUAL'}
+              <Text
+                style={[styles.detailKey, isDark && styles.textSecondaryDark]}
+              >
+                NSA / On Call
+              </Text>
+              <Text
+                style={[styles.detailVal, isDark && styles.textPrimaryDark]}
+              >
+                {selectedRecord.nsa ? 'NSA' : 'No NSA'} ·{' '}
+                {selectedRecord.on_call ? 'On Call' : 'No On Call'}
               </Text>
             </View>
             {selectedRecord.notes ? (
               <View style={styles.detailRow}>
-                <Text style={styles.detailKey}>Notes</Text>
-                <Text style={styles.detailVal}>{selectedRecord.notes}</Text>
+                <Text
+                  style={[styles.detailKey, isDark && styles.textSecondaryDark]}
+                >
+                  Notes
+                </Text>
+                <Text
+                  style={[
+                    styles.detailVal,
+                    isDark && styles.textPrimaryDark,
+                    { flex: 1, textAlign: 'right', marginLeft: 12 },
+                  ]}
+                >
+                  {selectedRecord.notes}
+                </Text>
+              </View>
+            ) : null}
+            {selectedRecord.remarks ? (
+              <View style={styles.detailRow}>
+                <Text
+                  style={[styles.detailKey, isDark && styles.textSecondaryDark]}
+                >
+                  Remarks
+                </Text>
+                <Text
+                  style={[styles.detailVal, isDark && styles.textPrimaryDark]}
+                >
+                  {selectedRecord.remarks}
+                </Text>
               </View>
             ) : null}
           </View>
         ) : (
-          <Text style={styles.noRecordText}>
-            No attendance recorded for this date (unmarked).
-          </Text>
+          <View
+            style={[
+              styles.emptyRecordBox,
+              isDark && styles.emptyRecordBoxDark,
+            ]}
+          >
+            <Text
+              style={[styles.noRecordText, isDark && styles.textSecondaryDark]}
+            >
+              No attendance logged for this date.
+            </Text>
+          </View>
         )}
 
-        <Text style={styles.formSectionLabel}>
-          {selectedRecord ? 'Update Day Category' : 'Record Day Category'}
+        <Text
+          style={[styles.formSectionLabel, isDark && styles.textPrimaryDark]}
+        >
+          Category
         </Text>
 
-        {/* 2x2 Status Selector Grid: WFO, WFH, LEAVE, HOLIDAY */}
+        {/* 5-Option Status Selector Grid */}
         <View style={styles.statusSelectorGrid}>
           {STATUS_OPTIONS.map((opt) => {
             const active = editStatus === opt.id;
-            let activeStyle = styles.statusOptBtnActiveBlue;
-            if (opt.id === 'WFH') activeStyle = styles.statusOptBtnActiveGreen;
-            if (opt.id === 'LEAVE') activeStyle = styles.statusOptBtnActiveRose;
-            if (opt.id === 'HOLIDAY')
-              activeStyle = styles.statusOptBtnActiveViolet;
-
             return (
               <TouchableOpacity
-                key={opt.id}
-                style={[styles.statusOptBtn, active && activeStyle]}
+                key={opt.id || 'none'}
+                style={[
+                  styles.statusOptBtn,
+                  isDark && styles.statusOptBtnDark,
+                  opt.id === '' && { minWidth: '100%' },
+                  active &&
+                    (isDark
+                      ? styles.statusOptBtnActiveDark
+                      : styles.statusOptBtnActive),
+                ]}
                 onPress={() => setEditStatus(opt.id)}
               >
                 <Text
                   style={[
                     styles.statusOptText,
-                    active && styles.statusOptTextActive,
+                    isDark && styles.textSecondaryDark,
+                    active &&
+                      (isDark
+                        ? styles.statusOptTextActiveDark
+                        : styles.statusOptTextActive),
                   ]}
                 >
                   {opt.label}
@@ -437,72 +743,178 @@ function HistoryScreen({ statusData, onRefreshStatus }) {
           })}
         </View>
 
-        {editStatus === 'WFO' && (
-          <>
-            <Text style={styles.inputLabel}>Arrival Time (24h HH:MM)</Text>
+        <View style={styles.twoCol}>
+          <View style={{ flex: 1 }}>
+            <Text
+              style={[styles.inputLabel, isDark && styles.textSecondaryDark]}
+            >
+              Login Time (24h)
+            </Text>
             <TextInput
-              style={styles.input}
-              value={editTime}
-              onChangeText={setEditTime}
-              placeholder="09:00"
-              placeholderTextColor="#94a3b8"
+              style={[styles.input, isDark && styles.inputDark]}
+              value={editTimeIn}
+              onChangeText={setEditTimeIn}
+              placeholder="12:00"
+              placeholderTextColor="#71717a"
             />
-          </>
-        )}
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text
+              style={[styles.inputLabel, isDark && styles.textSecondaryDark]}
+            >
+              Logout Time (24h)
+            </Text>
+            <TextInput
+              style={[styles.input, isDark && styles.inputDark]}
+              value={editTimeOut}
+              onChangeText={setEditTimeOut}
+              placeholder="22:00"
+              placeholderTextColor="#71717a"
+            />
+          </View>
+        </View>
 
-        <Text style={styles.inputLabel}>Note (Optional)</Text>
+        <View style={styles.toggleRow}>
+          <TouchableOpacity
+            style={[
+              styles.toggleChip,
+              isDark && styles.statusOptBtnDark,
+              editNsa &&
+                (isDark
+                  ? styles.statusOptBtnActiveDark
+                  : styles.statusOptBtnActive),
+            ]}
+            onPress={() => setEditNsa((v) => !v)}
+          >
+            <Text
+              style={[
+                styles.statusOptText,
+                isDark && styles.textSecondaryDark,
+                editNsa &&
+                  (isDark
+                    ? styles.statusOptTextActiveDark
+                    : styles.statusOptTextActive),
+              ]}
+            >
+              NSA (Night Shift): {editNsa ? 'Yes' : 'No'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.toggleChip,
+              isDark && styles.statusOptBtnDark,
+              editOnCall &&
+                (isDark
+                  ? styles.statusOptBtnActiveDark
+                  : styles.statusOptBtnActive),
+            ]}
+            onPress={() => setEditOnCall((v) => !v)}
+          >
+            <Text
+              style={[
+                styles.statusOptText,
+                isDark && styles.textSecondaryDark,
+                editOnCall &&
+                  (isDark
+                    ? styles.statusOptTextActiveDark
+                    : styles.statusOptTextActive),
+              ]}
+            >
+              ON Call: {editOnCall ? 'Yes' : 'No'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        <Text style={[styles.inputLabel, isDark && styles.textSecondaryDark]}>
+          Description / Notes
+        </Text>
         <TextInput
-          style={[styles.input, { minHeight: 52 }]}
+          style={[styles.input, isDark && styles.inputDark]}
           value={editNote}
           onChangeText={setEditNote}
           placeholder={
             editStatus === 'HOLIDAY'
-              ? 'e.g. National Holiday, Festival...'
-              : 'Add an optional note...'
+              ? 'e.g., Independence Day or PH work note'
+              : 'e.g., CR implementation - CHG0095532'
           }
-          placeholderTextColor="#94a3b8"
-          multiline
+          placeholderTextColor="#71717a"
         />
 
-        <View style={styles.buttonStack}>
+        <Text style={[styles.inputLabel, isDark && styles.textSecondaryDark]}>
+          Remarks (Optional)
+        </Text>
+        <TextInput
+          style={[styles.input, isDark && styles.inputDark]}
+          value={editRemarks}
+          onChangeText={setEditRemarks}
+          placeholder="e.g., rcvd"
+          placeholderTextColor="#71717a"
+        />
+
+        <View style={styles.buttonRow}>
           <TouchableOpacity
-            style={styles.saveBtn}
+            style={[styles.saveBtn, isDark && styles.saveBtnDark]}
             onPress={handleSaveDay}
             disabled={saving}
           >
             {saving ? (
-              <ActivityIndicator color="#ffffff" size="small" />
+              <ActivityIndicator
+                color={isDark ? '#09090b' : '#ffffff'}
+                size="small"
+              />
             ) : (
-              <Text style={styles.saveBtnText}>
-                {selectedRecord
-                  ? 'Save Changes'
-                  : `Mark as ${
-                      editStatus === 'HOLIDAY' ? 'Public Holiday' : editStatus
-                    }`}
+              <Text
+                style={[styles.saveBtnText, isDark && styles.saveBtnTextDark]}
+              >
+                Save Day
               </Text>
             )}
           </TouchableOpacity>
 
           {selectedRecord ? (
             <TouchableOpacity
-              style={styles.clearBtn}
+              style={[styles.clearBtn, isDark && styles.clearBtnDark]}
               onPress={handleClearDay}
               disabled={saving}
             >
-              <Text style={styles.clearBtnText}>Clear (Unmark Day)</Text>
+              <Text
+                style={[
+                  styles.clearBtnText,
+                  isDark && styles.textSecondaryDark,
+                ]}
+              >
+                Clear
+              </Text>
             </TouchableOpacity>
           ) : null}
         </View>
 
         {saveMsg && (
-          <Text
+          <View
             style={[
-              styles.saveMsgText,
-              { color: saveMsg.type === 'success' ? '#059669' : '#e11d48' },
+              styles.feedbackBox,
+              { marginTop: 10 },
+              saveMsg.type === 'success'
+                ? isDark
+                  ? styles.feedbackSuccessDark
+                  : styles.feedbackSuccess
+                : isDark
+                  ? styles.feedbackErrorDark
+                  : styles.feedbackError,
             ]}
           >
-            {saveMsg.text}
-          </Text>
+            <Text
+              style={[
+                styles.feedbackText,
+                saveMsg.type === 'success'
+                  ? { color: isDark ? '#6ee7b7' : '#065f46' }
+                  : { color: isDark ? '#fda4af' : '#9f1239' },
+              ]}
+            >
+              {saveMsg.text}
+            </Text>
+          </View>
         )}
       </View>
     </ScrollView>
@@ -512,67 +924,102 @@ function HistoryScreen({ statusData, onRefreshStatus }) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#fafafa',
+  },
+  containerDark: {
+    backgroundColor: '#09090b',
   },
   content: {
-    padding: 16,
+    padding: 14,
     paddingBottom: 32,
     gap: 12,
   },
-  monthHeader: {
+  card: {
     backgroundColor: '#ffffff',
-    borderRadius: 12,
+    borderRadius: 8,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#e4e4e7',
+  },
+  cardDark: {
+    backgroundColor: '#18181b',
+    borderColor: '#27272a',
+  },
+  textPrimaryDark: {
+    color: '#f4f4f5',
+  },
+  textSecondaryDark: {
+    color: '#a1a1aa',
+  },
+  monthHeaderTop: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   monthTitle: {
     fontSize: 16,
-    fontWeight: '700',
-    color: '#0f172a',
+    fontWeight: '600',
+    color: '#18181b',
   },
   monthSub: {
     fontSize: 11,
-    color: '#64748b',
+    color: '#71717a',
     marginTop: 2,
   },
   navGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 6,
   },
   navBtn: {
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#e4e4e7',
     borderRadius: 6,
-    width: 30,
-    height: 30,
+    paddingHorizontal: 9,
+    height: 28,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#fafafa',
+  },
+  navBtnDark: {
+    borderColor: '#3f3f46',
+    backgroundColor: '#27272a',
   },
   navBtnText: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#334155',
-  },
-  todayBtn: {
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 6,
-    paddingHorizontal: 8,
-    height: 30,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#f8fafc',
-  },
-  todayBtnText: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#334155',
+    color: '#27272a',
+  },
+  monthChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 5,
+    borderWidth: 1,
+    borderColor: '#e4e4e7',
+    backgroundColor: '#fafafa',
+  },
+  monthChipDark: {
+    borderColor: '#3f3f46',
+    backgroundColor: '#27272a',
+  },
+  monthChipActive: {
+    backgroundColor: '#18181b',
+    borderColor: '#18181b',
+  },
+  monthChipActiveDark: {
+    backgroundColor: '#f4f4f5',
+    borderColor: '#f4f4f5',
+  },
+  monthChipText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#52525b',
+  },
+  monthChipTextActive: {
+    color: '#ffffff',
+  },
+  monthChipTextActiveDark: {
+    color: '#09090b',
   },
   statsGrid: {
     flexDirection: 'row',
@@ -581,41 +1028,24 @@ const styles = StyleSheet.create({
   },
   statCard: {
     flex: 1,
-    minWidth: '22%',
+    minWidth: '30%',
     backgroundColor: '#ffffff',
-    borderRadius: 12,
+    borderRadius: 8,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#e4e4e7',
   },
   statLabel: {
     fontSize: 10,
-    color: '#64748b',
-    fontWeight: '700',
+    color: '#71717a',
+    fontWeight: '600',
     letterSpacing: 0.4,
   },
   statValue: {
-    fontSize: 20,
-    fontWeight: '800',
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#18181b',
     marginTop: 2,
-  },
-  errorBox: {
-    backgroundColor: '#fff1f2',
-    borderColor: '#fecdd3',
-    borderWidth: 1,
-    padding: 10,
-    borderRadius: 8,
-  },
-  errorText: {
-    color: '#9f1239',
-    fontSize: 12,
-  },
-  card: {
-    backgroundColor: '#ffffff',
-    borderRadius: 12,
-    padding: 15,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
   },
   weekHeaderRow: {
     flexDirection: 'row',
@@ -625,8 +1055,8 @@ const styles = StyleSheet.create({
     flex: 1,
     textAlign: 'center',
     fontSize: 10,
-    fontWeight: '700',
-    color: '#94a3b8',
+    fontWeight: '600',
+    color: '#a1a1aa',
     textTransform: 'uppercase',
   },
   weekRow: {
@@ -645,21 +1075,27 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: 5,
-    borderWidth: 1.5,
-    borderColor: 'transparent',
+    paddingHorizontal: 4,
+    borderWidth: 1,
   },
-  dayCellSelected: {
-    borderColor: '#0f172a',
+  cellTopRow: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
   dayNumber: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '600',
-    color: '#1e293b',
   },
   dayNumberToday: {
-    color: '#0f172a',
     fontWeight: '800',
     textDecorationLine: 'underline',
+  },
+  onCallDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 999,
   },
   dot: {
     width: 6,
@@ -674,157 +1110,234 @@ const styles = StyleSheet.create({
     marginTop: 12,
     paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: '#f1f5f9',
+    borderTopColor: '#f4f4f5',
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: 12,
   },
+  borderTopDark: {
+    borderTopColor: '#27272a',
+  },
   legendItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
   },
   legendText: {
     fontSize: 11,
-    color: '#64748b',
+    color: '#71717a',
   },
   inspectorLabel: {
     fontSize: 10,
-    fontWeight: '700',
-    color: '#64748b',
+    fontWeight: '600',
+    color: '#71717a',
     letterSpacing: 0.6,
   },
   inspectorDate: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#0f172a',
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#18181b',
     marginTop: 2,
   },
   recordDetailBox: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#fafafa',
     borderWidth: 1,
-    borderColor: '#f1f5f9',
-    borderRadius: 8,
+    borderColor: '#e4e4e7',
+    borderRadius: 6,
     padding: 10,
-    marginTop: 8,
+    marginTop: 10,
     gap: 6,
+  },
+  recordDetailBoxDark: {
+    backgroundColor: '#09090b',
+    borderColor: '#27272a',
   },
   detailRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'flex-start',
   },
   detailKey: {
-    fontSize: 12,
-    color: '#64748b',
+    fontSize: 11,
+    color: '#71717a',
   },
   detailVal: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#0f172a',
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#18181b',
+  },
+  emptyRecordBox: {
+    marginTop: 10,
+    padding: 10,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: '#e4e4e7',
+    alignItems: 'center',
+  },
+  emptyRecordBoxDark: {
+    borderColor: '#27272a',
   },
   noRecordText: {
-    fontSize: 12,
-    color: '#64748b',
-    marginTop: 8,
+    fontSize: 11,
+    color: '#a1a1aa',
   },
   formSectionLabel: {
     fontSize: 12,
-    fontWeight: '700',
-    color: '#1e293b',
-    marginTop: 12,
+    fontWeight: '600',
+    color: '#27272a',
+    marginTop: 14,
     marginBottom: 8,
   },
   statusSelectorGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 10,
+    gap: 6,
+    marginBottom: 12,
   },
   statusOptBtn: {
     minWidth: '47%',
     flex: 1,
-    paddingVertical: 9,
-    borderRadius: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    backgroundColor: '#f8fafc',
+    borderColor: '#e4e4e7',
+    backgroundColor: '#ffffff',
     alignItems: 'center',
   },
-  statusOptBtnActiveBlue: {
-    backgroundColor: '#2563eb',
-    borderColor: '#2563eb',
+  statusOptBtnDark: {
+    borderColor: '#3f3f46',
+    backgroundColor: '#09090b',
   },
-  statusOptBtnActiveGreen: {
-    backgroundColor: '#059669',
-    borderColor: '#059669',
+  statusOptBtnActive: {
+    backgroundColor: '#18181b',
+    borderColor: '#18181b',
   },
-  statusOptBtnActiveRose: {
-    backgroundColor: '#e11d48',
-    borderColor: '#e11d48',
-  },
-  statusOptBtnActiveViolet: {
-    backgroundColor: '#7c3aed',
-    borderColor: '#7c3aed',
+  statusOptBtnActiveDark: {
+    backgroundColor: '#f4f4f5',
+    borderColor: '#f4f4f5',
   },
   statusOptText: {
     fontSize: 11,
-    fontWeight: '700',
-    color: '#475569',
+    fontWeight: '600',
+    color: '#3f3f46',
   },
   statusOptTextActive: {
     color: '#ffffff',
   },
+  statusOptTextActiveDark: {
+    color: '#09090b',
+  },
+  twoCol: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  toggleRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+  },
+  toggleChip: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#e4e4e7',
+    backgroundColor: '#ffffff',
+    alignItems: 'center',
+  },
   inputLabel: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#475569',
+    color: '#52525b',
     marginBottom: 4,
   },
   input: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#fafafa',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 8,
-    paddingHorizontal: 12,
+    borderColor: '#e4e4e7',
+    borderRadius: 6,
+    paddingHorizontal: 10,
     paddingVertical: 8,
-    fontSize: 13,
-    color: '#0f172a',
+    fontSize: 12,
+    color: '#18181b',
     marginBottom: 10,
   },
-  buttonStack: {
+  inputDark: {
+    backgroundColor: '#09090b',
+    borderColor: '#3f3f46',
+    color: '#f4f4f5',
+  },
+  buttonRow: {
+    flexDirection: 'row',
     gap: 8,
     marginTop: 4,
   },
   saveBtn: {
-    backgroundColor: '#0f172a',
-    borderRadius: 8,
-    paddingVertical: 11,
+    flex: 1,
+    backgroundColor: '#18181b',
+    borderRadius: 6,
+    paddingVertical: 10,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  saveBtnDark: {
+    backgroundColor: '#f4f4f5',
   },
   saveBtnText: {
     color: '#ffffff',
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '600',
+  },
+  saveBtnTextDark: {
+    color: '#09090b',
   },
   clearBtn: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#ffffff',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 8,
-    paddingVertical: 9,
+    borderColor: '#e4e4e7',
+    borderRadius: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
     alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clearBtnDark: {
+    backgroundColor: '#09090b',
+    borderColor: '#3f3f46',
   },
   clearBtnText: {
-    color: '#475569',
+    color: '#52525b',
     fontSize: 12,
     fontWeight: '600',
   },
-  saveMsgText: {
-    fontSize: 12,
+  feedbackBox: {
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderWidth: 1,
+  },
+  feedbackSuccess: {
+    backgroundColor: '#ecfdf5',
+    borderColor: '#a7f3d0',
+  },
+  feedbackSuccessDark: {
+    backgroundColor: 'rgba(6,78,59,0.35)',
+    borderColor: 'rgba(16,185,129,0.45)',
+  },
+  feedbackError: {
+    backgroundColor: '#fff1f2',
+    borderColor: '#fecdd3',
+  },
+  feedbackErrorDark: {
+    backgroundColor: 'rgba(136,19,55,0.3)',
+    borderColor: 'rgba(244,63,94,0.45)',
+  },
+  feedbackText: {
+    fontSize: 11,
     fontWeight: '600',
-    marginTop: 8,
   },
 });
 

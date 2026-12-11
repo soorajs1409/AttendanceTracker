@@ -227,6 +227,18 @@ export default function HistoryView({ statusData, onRefreshStatus }) {
         </div>
 
         <div className="flex items-center gap-2">
+          {month !== defaultMonth && (
+            <button
+              type="button"
+              onClick={() => {
+                setMonth(defaultMonth);
+                setSelectedDate(todayDateStr);
+              }}
+              className="rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition"
+            >
+              Current
+            </button>
+          )}
           <div className="inline-flex items-center rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-0.5">
             <button
               type="button"

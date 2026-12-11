@@ -320,6 +320,51 @@ async function setDayAttendance(date, payload, deps = {}) {
   );
 }
 
+async function importAttendanceFile(
+  { filename, contentBase64, csvText, mode = 'merge' },
+  deps = {}
+) {
+  return apiRequest(
+    '/api/import',
+    {
+      method: 'POST',
+      body: {
+        filename,
+        mode,
+        ...(contentBase64 ? { content_base64: contentBase64 } : {}),
+        ...(csvText ? { csv_text: csvText } : {}),
+      },
+    },
+    deps
+  );
+}
+
+async function getExportExcelUrl(
+  { month, year } = {},
+  storage = getDefaultStorage()
+) {
+  const { serverUrl, apiKey } = await getConnectionConfig(storage);
+  const baseUrl = String(serverUrl || '').trim().replace(/\/+$/, '');
+  if (!baseUrl) {
+    throw new Error('Server URL is not configured. Set it in Settings.');
+  }
+  const params = new URLSearchParams();
+  if (month) params.set('month', month);
+  else if (year) params.set('year', year);
+  if (apiKey) params.set('api_key', apiKey);
+  const query = params.toString() ? `?${params.toString()}` : '';
+  return `${baseUrl}/api/export${query}`;
+}
+
+async function getApkDownloadUrl(storage = getDefaultStorage()) {
+  const { serverUrl } = await getConnectionConfig(storage);
+  const baseUrl = String(serverUrl || '').trim().replace(/\/+$/, '');
+  if (!baseUrl) {
+    throw new Error('Server URL is not configured. Set it in Settings.');
+  }
+  return `${baseUrl}/attendance-tracker.apk`;
+}
+
 /**
  * Offline Check-In Retry Queue:
  * Stores check-in payloads locally if network is unreachable when entering geofence,
@@ -394,6 +439,11 @@ function formatTime12h(timeStr) {
   return `${String(hours).padStart(2, '0')}:${minutes} ${period}`;
 }
 
+function formatTime24h(timeStr) {
+  if (!timeStr) return '—';
+  return String(timeStr).slice(0, 5);
+}
+
 function formatDateReadable(dateStr) {
   if (!dateStr) return '';
   const [y, m, d] = dateStr.split('-').map(Number);
@@ -425,6 +475,9 @@ module.exports = {
   fetchHistory,
   saveSettings,
   setDayAttendance,
+  importAttendanceFile,
+  getExportExcelUrl,
+  getApkDownloadUrl,
   isOnboardingCompleted,
   setOnboardingCompleted,
   resetOnboarding,
@@ -432,6 +485,7 @@ module.exports = {
   enqueuePendingCheckIn,
   flushPendingCheckIns,
   formatTime12h,
+  formatTime24h,
   formatDateReadable,
   getTheme,
   saveTheme,

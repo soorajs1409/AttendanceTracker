@@ -39,8 +39,9 @@ function SettingsScreen({
   geofenceState,
   onRefreshStatus,
   onRefreshGeofence,
-  onResetOnboarding,
+  theme = 'light',
 }) {
+  const isDark = theme === 'dark';
   const s = statusData?.settings || {};
 
   const [workName, setWorkName] = useState(s.work_name || 'Office');
@@ -94,6 +95,12 @@ function SettingsScreen({
       prev.includes(dayId)
         ? prev.filter((d) => d !== dayId)
         : [...prev, dayId].sort((a, b) => a - b)
+    );
+  }
+
+  function stepRadius(delta) {
+    setRadiusMeters((prev) =>
+      Math.min(500, Math.max(50, Number(prev || 100) + delta))
     );
   }
 
@@ -172,9 +179,9 @@ function SettingsScreen({
         type: 'success',
         text: geoRes.active
           ? geoRes.mode === 'expo_go_live'
-            ? `Saved & armed Live GPS Geofence (${geoRes.radius}m)!`
-            : `Saved & armed OS geofence (${geoRes.radius}m radius)!`
-          : `Saved to server! (${geoRes.reason || 'Grant location permission to arm geofence'})`,
+            ? `Saved & armed Live GPS Geofence (${geoRes.radius}m).`
+            : `Saved & armed OS geofence (${geoRes.radius}m radius).`
+          : `Saved to server. (${geoRes.reason || 'Grant location permission to arm geofence'})`,
       });
     } catch (err) {
       setSettingsMsg({
@@ -199,8 +206,8 @@ function SettingsScreen({
         type: res.active ? 'success' : 'error',
         text: res.active
           ? res.mode === 'expo_go_live'
-            ? `Armed in Expo Go Live GPS mode (${res.radius}m radius)!`
-            : `OS circular geofence armed (${res.radius}m)!`
+            ? `Armed in Expo Go Live GPS mode (${res.radius}m radius).`
+            : `OS circular geofence armed (${res.radius}m).`
           : res.reason || 'Could not arm geofence.',
       });
     } catch (err) {
@@ -241,14 +248,14 @@ function SettingsScreen({
       if (out.queuedOffline) {
         setGeoMsg({
           type: 'error',
-          text: 'Server unreachable — check-in queued offline for retry!',
+          text: 'Server unreachable — check-in queued offline for retry.',
         });
       } else if (out.result) {
         setGeoMsg({
           type: 'success',
           text: out.result.already_existed
             ? `Simulated entry: already checked in today (${out.result.status} at ${out.result.time}).`
-            : `Simulated entry: marked ${out.result.status} at ${out.result.time}!`,
+            : `Simulated entry: marked ${out.result.status} at ${out.result.time}.`,
         });
       }
     } finally {
@@ -267,14 +274,14 @@ function SettingsScreen({
       await saveConnectionConfig({ serverUrl, apiKey });
       setConnMsg({
         type: 'success',
-        text: 'Connected to centralized server & saved!',
+        text: 'Connected to Attendance Server and saved credentials.',
       });
       if (onRefreshStatus) await onRefreshStatus();
     } catch (err) {
       await saveConnectionConfig({ serverUrl, apiKey });
       setConnMsg({
         type: 'error',
-        text: `Saved locally, but connection test failed: ${err.message}`,
+        text: `Saved locally, but connection check failed: ${err.message}`,
       });
     } finally {
       setTestingConn(false);
@@ -282,21 +289,39 @@ function SettingsScreen({
   }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      {/* Background Geofencing Engine Card */}
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>Geofencing Engine</Text>
-        <Text style={styles.cardSub}>
-          Uses OS background regions in standalone builds, with automatic Live GPS fallback inside Expo Go.
+    <ScrollView
+      style={[styles.container, isDark && styles.containerDark]}
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+    >
+      {/* 1. Geofencing Engine Card */}
+      <View style={[styles.card, isDark && styles.cardDark]}>
+        <Text style={[styles.cardTitle, isDark && styles.textPrimaryDark]}>
+          Geofencing Engine
+        </Text>
+        <Text style={[styles.cardSub, isDark && styles.textSecondaryDark]}>
+          Monitors OS background regions (with Live GPS fallback) or simulates a
+          geofence check-in
         </Text>
 
-        <View style={styles.permStatusBox}>
-          <Text style={styles.permLine}>
-            Status:{' '}
+        <View
+          style={[styles.permStatusBox, isDark && styles.permStatusBoxDark]}
+        >
+          <View style={styles.permRow}>
+            <Text style={[styles.permKey, isDark && styles.textSecondaryDark]}>
+              Status
+            </Text>
             <Text
               style={{
-                fontWeight: '700',
-                color: geofenceState?.active ? '#059669' : '#d97706',
+                fontSize: 12,
+                fontWeight: '600',
+                color: geofenceState?.active
+                  ? isDark
+                    ? '#34d399'
+                    : '#059669'
+                  : isDark
+                    ? '#fbbf24'
+                    : '#d97706',
               }}
             >
               {geofenceState?.active
@@ -305,52 +330,83 @@ function SettingsScreen({
                   : 'ARMED (OS Background)'
                 : 'INACTIVE'}
             </Text>
-          </Text>
-          <Text style={styles.permLine}>
-            Location Permission:{' '}
+          </View>
+          <View style={styles.permRow}>
+            <Text style={[styles.permKey, isDark && styles.textSecondaryDark]}>
+              Location Permission
+            </Text>
             <Text
               style={{
-                fontWeight: '700',
+                fontSize: 12,
+                fontWeight: '600',
                 color:
                   geofenceState?.backgroundGranted ||
                   geofenceState?.foregroundGranted
-                    ? '#059669'
-                    : '#d97706',
+                    ? isDark
+                      ? '#34d399'
+                      : '#059669'
+                    : isDark
+                      ? '#fbbf24'
+                      : '#d97706',
               }}
             >
               {geofenceState?.backgroundGranted
                 ? 'Always Allowed'
                 : geofenceState?.foregroundGranted
-                  ? 'While Using App (Expo Go)'
+                  ? 'While Using App'
                   : 'Not Granted'}
             </Text>
-          </Text>
+          </View>
         </View>
 
         <View style={styles.btnRow}>
           <TouchableOpacity
-            style={[styles.secondaryBtn, { flex: 1 }]}
+            style={[
+              styles.primaryBtn,
+              isDark && styles.primaryBtnDark,
+              { flex: 1 },
+            ]}
             onPress={handleArmGeofence}
           >
-            <Text style={styles.secondaryBtnText}>Arm Geofence</Text>
+            <Text
+              style={[
+                styles.primaryBtnText,
+                isDark && styles.primaryBtnTextDark,
+              ]}
+            >
+              Arm Geofence
+            </Text>
           </TouchableOpacity>
 
           {geofenceState?.active ? (
             <TouchableOpacity
-              style={[styles.outlineBtn, { flex: 1 }]}
+              style={[
+                styles.outlineBtn,
+                isDark && styles.outlineBtnDark,
+                { flex: 1 },
+              ]}
               onPress={handlePauseGeofence}
             >
-              <Text style={styles.outlineBtnText}>Pause</Text>
+              <Text
+                style={[
+                  styles.outlineBtnText,
+                  isDark && styles.textPrimaryDark,
+                ]}
+              >
+                Pause
+              </Text>
             </TouchableOpacity>
           ) : null}
         </View>
 
         <TouchableOpacity
-          style={styles.simulateBtn}
+          style={[styles.outlineBtn, isDark && styles.outlineBtnDark]}
           onPress={handleSimulateEnter}
           disabled={simulating}
         >
-          <Text style={styles.simulateBtnText}>
+          <Text
+            style={[styles.outlineBtnText, isDark && styles.textPrimaryDark]}
+          >
             {simulating
               ? 'Triggering Check-In...'
               : 'Simulate Geofence Entry (Test)'}
@@ -358,67 +414,112 @@ function SettingsScreen({
         </TouchableOpacity>
 
         {geoMsg && (
-          <Text
+          <View
             style={[
-              styles.msgText,
-              { color: geoMsg.type === 'success' ? '#059669' : '#e11d48' },
+              styles.feedbackBox,
+              geoMsg.type === 'success'
+                ? isDark
+                  ? styles.feedbackSuccessDark
+                  : styles.feedbackSuccess
+                : isDark
+                  ? styles.feedbackErrorDark
+                  : styles.feedbackError,
             ]}
           >
-            {geoMsg.text}
-          </Text>
+            <Text
+              style={[
+                styles.feedbackText,
+                geoMsg.type === 'success'
+                  ? { color: isDark ? '#6ee7b7' : '#065f46' }
+                  : { color: isDark ? '#fda4af' : '#9f1239' },
+              ]}
+            >
+              {geoMsg.text}
+            </Text>
+          </View>
         )}
       </View>
 
-      {/* Workplace Destination & Schedule Card */}
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>Work Destination & Window</Text>
-        <Text style={styles.cardSub}>
-          Tap or drag the pin on the map, or use your current GPS location.
+      {/* 2. Work Destination & Geofence Card */}
+      <View style={[styles.card, isDark && styles.cardDark]}>
+        <Text style={[styles.cardTitle, isDark && styles.textPrimaryDark]}>
+          Work Destination & Geofence
+        </Text>
+        <Text style={[styles.cardSub, isDark && styles.textSecondaryDark]}>
+          Drop a pin at your workplace and configure arrival radius
         </Text>
 
         {/* Search & GPS Row */}
         <View style={styles.searchRow}>
           <TextInput
-            style={[styles.input, { flex: 1, marginBottom: 0 }]}
+            style={[
+              styles.input,
+              isDark && styles.inputDark,
+              { flex: 1, marginBottom: 0 },
+            ]}
             value={searchQuery}
             onChangeText={setSearchQuery}
             placeholder="Search workplace address..."
-            placeholderTextColor="#94a3b8"
+            placeholderTextColor="#71717a"
             onSubmitEditing={handleSearchPlace}
           />
           <TouchableOpacity
-            style={styles.smallActionBtn}
+            style={[styles.smallActionBtn, isDark && styles.outlineBtnDark]}
             onPress={handleSearchPlace}
             disabled={searching}
           >
-            <Text style={styles.smallActionBtnText}>
-              {searching ? '...' : 'Find'}
+            <Text
+              style={[
+                styles.smallActionBtnText,
+                isDark && styles.textPrimaryDark,
+              ]}
+            >
+              {searching ? '...' : 'Search'}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.smallActionBtn, { backgroundColor: '#f1f5f9' }]}
+            style={[styles.smallActionBtn, isDark && styles.outlineBtnDark]}
             onPress={handleUseCurrentGps}
             disabled={locating}
           >
-            <Text style={[styles.smallActionBtnText, { color: '#0f172a' }]}>
+            <Text
+              style={[
+                styles.smallActionBtnText,
+                isDark && styles.textPrimaryDark,
+              ]}
+            >
               {locating ? '...' : 'GPS'}
             </Text>
           </TouchableOpacity>
         </View>
 
         {searchResults.length > 0 && (
-          <View style={styles.searchResultsBox}>
+          <View
+            style={[
+              styles.searchResultsBox,
+              isDark && styles.permStatusBoxDark,
+            ]}
+          >
             {searchResults.map((place) => (
               <TouchableOpacity
                 key={String(place.place_id)}
-                style={styles.searchResultItem}
+                style={[
+                  styles.searchResultItem,
+                  isDark && styles.borderBottomDark,
+                ]}
                 onPress={() => {
                   setLatitude(Number(place.lat).toFixed(6));
                   setLongitude(Number(place.lon).toFixed(6));
                   setSearchResults([]);
                 }}
               >
-                <Text style={styles.searchResultText} numberOfLines={2}>
+                <Text
+                  style={[
+                    styles.searchResultText,
+                    isDark && styles.textPrimaryDark,
+                  ]}
+                  numberOfLines={2}
+                >
                   {place.display_name}
                 </Text>
               </TouchableOpacity>
@@ -436,29 +537,41 @@ function SettingsScreen({
           }}
         />
 
-        <Text style={[styles.label, { marginTop: 12 }]}>Workplace Label</Text>
+        <Text
+          style={[
+            styles.label,
+            isDark && styles.textSecondaryDark,
+            { marginTop: 12 },
+          ]}
+        >
+          Workplace Label
+        </Text>
         <TextInput
-          style={styles.input}
+          style={[styles.input, isDark && styles.inputDark]}
           value={workName}
           onChangeText={setWorkName}
           placeholder="Office HQ"
-          placeholderTextColor="#94a3b8"
+          placeholderTextColor="#71717a"
         />
 
         <View style={styles.twoCol}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.label}>Latitude</Text>
+            <Text style={[styles.label, isDark && styles.textSecondaryDark]}>
+              Latitude
+            </Text>
             <TextInput
-              style={styles.input}
+              style={[styles.input, isDark && styles.inputDark]}
               value={latitude}
               onChangeText={setLatitude}
               keyboardType="numbers-and-punctuation"
             />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.label}>Longitude</Text>
+            <Text style={[styles.label, isDark && styles.textSecondaryDark]}>
+              Longitude
+            </Text>
             <TextInput
-              style={styles.input}
+              style={[styles.input, isDark && styles.inputDark]}
               value={longitude}
               onChangeText={setLongitude}
               keyboardType="numbers-and-punctuation"
@@ -466,65 +579,149 @@ function SettingsScreen({
           </View>
         </View>
 
-        {/* Radius Presets + Fine Step */}
-        <View style={styles.radiusHeader}>
-          <Text style={styles.label}>Geofence Radius</Text>
-          <Text style={styles.radiusBadge}>{radiusMeters}m</Text>
-        </View>
-        <View style={styles.presetRow}>
-          {RADIUS_PRESETS.map((preset) => {
-            const active = Number(radiusMeters) === preset;
-            return (
-              <TouchableOpacity
-                key={preset}
-                style={[styles.chip, active && styles.chipActive]}
-                onPress={() => setRadiusMeters(preset)}
+        {/* Geofence Radius Presets + Fine -10m/+10m */}
+        <View
+          style={[styles.radiusBox, isDark && styles.permStatusBoxDark]}
+        >
+          <View style={styles.radiusHeader}>
+            <Text style={[styles.label, isDark && styles.textSecondaryDark]}>
+              Geofence Radius
+            </Text>
+            <View
+              style={[
+                styles.radiusBadgeWrap,
+                isDark && styles.primaryBtnDark,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.radiusBadgeText,
+                  isDark && styles.primaryBtnTextDark,
+                ]}
               >
-                <Text
-                  style={[styles.chipText, active && styles.chipTextActive]}
+                {radiusMeters}m
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.presetRow}>
+            {RADIUS_PRESETS.map((preset) => {
+              const active = Number(radiusMeters) === preset;
+              return (
+                <TouchableOpacity
+                  key={preset}
+                  style={[
+                    styles.chip,
+                    isDark && styles.chipDark,
+                    active &&
+                      (isDark ? styles.chipActiveDark : styles.chipActive),
+                  ]}
+                  onPress={() => setRadiusMeters(preset)}
                 >
-                  {preset}m
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
+                  <Text
+                    style={[
+                      styles.chipText,
+                      isDark && styles.textSecondaryDark,
+                      active &&
+                        (isDark
+                          ? styles.chipTextActiveDark
+                          : styles.chipTextActive),
+                    ]}
+                  >
+                    {preset}m
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <View style={[styles.btnRow, { marginTop: 8, marginBottom: 0 }]}>
+            <TouchableOpacity
+              style={[
+                styles.outlineBtn,
+                isDark && styles.outlineBtnDark,
+                { flex: 1, paddingVertical: 6 },
+              ]}
+              onPress={() => stepRadius(-10)}
+            >
+              <Text
+                style={[styles.outlineBtnText, isDark && styles.textPrimaryDark]}
+              >
+                -10m
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.outlineBtn,
+                isDark && styles.outlineBtnDark,
+                { flex: 1, paddingVertical: 6 },
+              ]}
+              onPress={() => stepRadius(10)}
+            >
+              <Text
+                style={[styles.outlineBtnText, isDark && styles.textPrimaryDark]}
+              >
+                +10m
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         {/* Arrival Window */}
         <View style={[styles.twoCol, { marginTop: 12 }]}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.label}>Window Start (HH:MM)</Text>
+            <Text style={[styles.label, isDark && styles.textSecondaryDark]}>
+              Window Start (HH:MM)
+            </Text>
             <TextInput
-              style={styles.input}
+              style={[styles.input, isDark && styles.inputDark]}
               value={windowStart}
               onChangeText={setWindowStart}
               placeholder="09:00"
+              placeholderTextColor="#71717a"
             />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.label}>Window End (HH:MM)</Text>
+            <Text style={[styles.label, isDark && styles.textSecondaryDark]}>
+              Window End (HH:MM)
+            </Text>
             <TextInput
-              style={styles.input}
+              style={[styles.input, isDark && styles.inputDark]}
               value={windowEnd}
               onChangeText={setWindowEnd}
               placeholder="10:00"
+              placeholderTextColor="#71717a"
             />
           </View>
         </View>
 
         {/* Active Workdays */}
-        <Text style={styles.label}>Active Workdays</Text>
+        <Text style={[styles.label, isDark && styles.textSecondaryDark]}>
+          Active Workdays
+        </Text>
         <View style={styles.presetRow}>
           {DAYS_OF_WEEK.map((d) => {
             const active = workDays.includes(d.id);
             return (
               <TouchableOpacity
                 key={d.id}
-                style={[styles.chip, active && styles.chipActive]}
+                style={[
+                  styles.chip,
+                  isDark && styles.chipDark,
+                  active &&
+                    (isDark ? styles.chipActiveDark : styles.chipActive),
+                ]}
                 onPress={() => toggleWorkDay(d.id)}
               >
                 <Text
-                  style={[styles.chipText, active && styles.chipTextActive]}
+                  style={[
+                    styles.chipText,
+                    isDark && styles.textSecondaryDark,
+                    active &&
+                      (isDark
+                        ? styles.chipTextActiveDark
+                        : styles.chipTextActive),
+                  ]}
                 >
                   {d.label}
                 </Text>
@@ -534,105 +731,138 @@ function SettingsScreen({
         </View>
 
         <TouchableOpacity
-          style={[styles.primaryBtn, { marginTop: 14 }]}
+          style={[
+            styles.primaryBtn,
+            isDark && styles.primaryBtnDark,
+            { marginTop: 14 },
+          ]}
           onPress={handleSaveSettings}
           disabled={savingSettings}
         >
-          <Text style={styles.primaryBtnText}>
+          <Text
+            style={[
+              styles.primaryBtnText,
+              isDark && styles.primaryBtnTextDark,
+            ]}
+          >
             {savingSettings ? 'Saving...' : 'Save Location & Schedule'}
           </Text>
         </TouchableOpacity>
 
         {settingsMsg && (
-          <Text
+          <View
             style={[
-              styles.msgText,
-              {
-                color: settingsMsg.type === 'success' ? '#059669' : '#e11d48',
-              },
+              styles.feedbackBox,
+              settingsMsg.type === 'success'
+                ? isDark
+                  ? styles.feedbackSuccessDark
+                  : styles.feedbackSuccess
+                : isDark
+                  ? styles.feedbackErrorDark
+                  : styles.feedbackError,
             ]}
           >
-            {settingsMsg.text}
-          </Text>
+            <Text
+              style={[
+                styles.feedbackText,
+                settingsMsg.type === 'success'
+                  ? { color: isDark ? '#6ee7b7' : '#065f46' }
+                  : { color: isDark ? '#fda4af' : '#9f1239' },
+              ]}
+            >
+              {settingsMsg.text}
+            </Text>
+          </View>
         )}
       </View>
 
-      {/* Centralized Server Connection Card */}
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>Server Connection</Text>
-        <Text style={styles.cardSub}>
-          Point to your local LAN IP (e.g. http://192.168.1.50:3000) or public VPS / Homelab domain.
+      {/* 3. Centralized Server Connection Card */}
+      <View style={[styles.card, isDark && styles.cardDark]}>
+        <Text style={[styles.cardTitle, isDark && styles.textPrimaryDark]}>
+          Server Connection
+        </Text>
+        <Text style={[styles.cardSub, isDark && styles.textSecondaryDark]}>
+          Configure your self-hosted server URL and X-API-Key
         </Text>
 
-        <Text style={styles.label}>Server Base URL</Text>
+        <Text style={[styles.label, isDark && styles.textSecondaryDark]}>
+          Server Base URL
+        </Text>
         <TextInput
-          style={styles.input}
+          style={[styles.input, isDark && styles.inputDark]}
           value={serverUrl}
           onChangeText={setServerUrl}
           autoCapitalize="none"
           autoCorrect={false}
           placeholder="http://192.168.1.50:3000"
-          placeholderTextColor="#94a3b8"
+          placeholderTextColor="#71717a"
         />
 
         <View style={styles.radiusHeader}>
-          <Text style={styles.label}>Pre-Shared API Key (X-API-Key)</Text>
+          <Text style={[styles.label, isDark && styles.textSecondaryDark]}>
+            Pre-Shared API Key (X-API-Key)
+          </Text>
           <TouchableOpacity onPress={() => setShowKey((v) => !v)}>
-            <Text style={{ fontSize: 12, color: '#334155', fontWeight: '600' }}>
+            <Text
+              style={{
+                fontSize: 11,
+                color: isDark ? '#d4d4d8' : '#3f3f46',
+                fontWeight: '600',
+              }}
+            >
               {showKey ? 'Hide' : 'Show'}
             </Text>
           </TouchableOpacity>
         </View>
         <TextInput
-          style={styles.input}
+          style={[styles.input, isDark && styles.inputDark]}
           value={apiKey}
           onChangeText={setApiKey}
           secureTextEntry={!showKey}
           autoCapitalize="none"
           autoCorrect={false}
           placeholder="my_super_secret_key_123"
-          placeholderTextColor="#94a3b8"
+          placeholderTextColor="#71717a"
         />
 
         <TouchableOpacity
-          style={styles.outlineBtn}
+          style={[styles.outlineBtn, isDark && styles.outlineBtnDark]}
           onPress={handleSaveConnection}
           disabled={testingConn}
         >
-          <Text style={styles.outlineBtnText}>
-            {testingConn ? 'Testing Connection...' : 'Save & Test Connection'}
+          <Text
+            style={[styles.outlineBtnText, isDark && styles.textPrimaryDark]}
+          >
+            {testingConn ? 'Testing...' : 'Save & Test Connection'}
           </Text>
         </TouchableOpacity>
 
         {connMsg && (
-          <Text
+          <View
             style={[
-              styles.msgText,
-              { color: connMsg.type === 'success' ? '#059669' : '#e11d48' },
+              styles.feedbackBox,
+              connMsg.type === 'success'
+                ? isDark
+                  ? styles.feedbackSuccessDark
+                  : styles.feedbackSuccess
+                : isDark
+                  ? styles.feedbackErrorDark
+                  : styles.feedbackError,
             ]}
           >
-            {connMsg.text}
-          </Text>
+            <Text
+              style={[
+                styles.feedbackText,
+                connMsg.type === 'success'
+                  ? { color: isDark ? '#6ee7b7' : '#065f46' }
+                  : { color: isDark ? '#fda4af' : '#9f1239' },
+              ]}
+            >
+              {connMsg.text}
+            </Text>
+          </View>
         )}
       </View>
-
-      {/* Re-run Setup Wizard */}
-      {onResetOnboarding && (
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>First-Time Setup Wizard</Text>
-          <Text style={styles.cardSub}>
-            Re-open the initial setup page with map coordinates and server configuration.
-          </Text>
-          <TouchableOpacity
-            style={[styles.outlineBtn, { borderColor: '#cbd5e1' }]}
-            onPress={onResetOnboarding}
-          >
-            <Text style={[styles.outlineBtnText, { color: '#334155' }]}>
-              Re-run Initial Setup
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
     </ScrollView>
   );
 }
@@ -640,42 +870,65 @@ function SettingsScreen({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#fafafa',
+  },
+  containerDark: {
+    backgroundColor: '#09090b',
   },
   content: {
-    padding: 16,
+    padding: 14,
     paddingBottom: 36,
-    gap: 16,
+    gap: 12,
   },
   card: {
     backgroundColor: '#ffffff',
-    borderRadius: 12,
-    padding: 16,
+    borderRadius: 8,
+    padding: 15,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#e4e4e7',
+  },
+  cardDark: {
+    backgroundColor: '#18181b',
+    borderColor: '#27272a',
+  },
+  textPrimaryDark: {
+    color: '#f4f4f5',
+  },
+  textSecondaryDark: {
+    color: '#a1a1aa',
   },
   cardTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#0f172a',
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#18181b',
   },
   cardSub: {
-    fontSize: 12,
-    color: '#64748b',
+    fontSize: 11,
+    color: '#71717a',
     marginTop: 2,
     marginBottom: 12,
   },
   permStatusBox: {
-    backgroundColor: '#f8fafc',
-    borderRadius: 8,
-    padding: 12,
-    gap: 4,
+    backgroundColor: '#fafafa',
+    borderWidth: 1,
+    borderColor: '#e4e4e7',
+    borderRadius: 6,
+    padding: 10,
+    gap: 6,
     marginBottom: 10,
   },
-  permLine: {
+  permStatusBoxDark: {
+    backgroundColor: '#09090b',
+    borderColor: '#27272a',
+  },
+  permRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  permKey: {
     fontSize: 12,
-    color: '#334155',
-    fontWeight: '600',
+    color: '#71717a',
   },
   btnRow: {
     flexDirection: 'row',
@@ -688,71 +941,89 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   smallActionBtn: {
-    backgroundColor: '#f1f5f9',
-    borderRadius: 8,
-    paddingHorizontal: 12,
+    backgroundColor: '#fafafa',
+    borderWidth: 1,
+    borderColor: '#e4e4e7',
+    borderRadius: 6,
+    paddingHorizontal: 11,
     justifyContent: 'center',
     alignItems: 'center',
   },
   smallActionBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#334155',
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#27272a',
   },
   searchResultsBox: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#fafafa',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 8,
+    borderColor: '#e4e4e7',
+    borderRadius: 6,
     marginBottom: 10,
     overflow: 'hidden',
   },
   searchResultItem: {
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
     borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
+    borderBottomColor: '#e4e4e7',
+  },
+  borderBottomDark: {
+    borderBottomColor: '#27272a',
   },
   searchResultText: {
-    fontSize: 12,
-    color: '#1e293b',
+    fontSize: 11,
+    color: '#27272a',
   },
   label: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '600',
-    color: '#475569',
+    color: '#52525b',
     marginBottom: 4,
   },
   input: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#fafafa',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
+    borderColor: '#e4e4e7',
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
     fontSize: 13,
-    color: '#0f172a',
+    color: '#18181b',
     marginBottom: 10,
+  },
+  inputDark: {
+    backgroundColor: '#09090b',
+    borderColor: '#3f3f46',
+    color: '#f4f4f5',
   },
   twoCol: {
     flexDirection: 'row',
-    gap: 10,
+    gap: 8,
+  },
+  radiusBox: {
+    backgroundColor: '#fafafa',
+    borderWidth: 1,
+    borderColor: '#e4e4e7',
+    borderRadius: 6,
+    padding: 10,
   },
   radiusHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 4,
+    marginBottom: 6,
   },
-  radiusBadge: {
-    backgroundColor: '#0f172a',
-    color: '#ffffff',
-    fontSize: 11,
-    fontWeight: '700',
+  radiusBadgeWrap: {
+    backgroundColor: '#18181b',
     paddingHorizontal: 8,
     paddingVertical: 2,
-    borderRadius: 6,
-    overflow: 'hidden',
+    borderRadius: 4,
+  },
+  radiusBadgeText: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '600',
   },
   presetRow: {
     flexDirection: 'row',
@@ -760,77 +1031,98 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 5,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    backgroundColor: '#f8fafc',
+    borderColor: '#e4e4e7',
+    backgroundColor: '#ffffff',
+  },
+  chipDark: {
+    borderColor: '#3f3f46',
+    backgroundColor: '#18181b',
   },
   chipActive: {
-    backgroundColor: '#0f172a',
-    borderColor: '#0f172a',
+    backgroundColor: '#18181b',
+    borderColor: '#18181b',
+  },
+  chipActiveDark: {
+    backgroundColor: '#f4f4f5',
+    borderColor: '#f4f4f5',
   },
   chipText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '600',
-    color: '#475569',
+    color: '#52525b',
   },
   chipTextActive: {
     color: '#ffffff',
   },
+  chipTextActiveDark: {
+    color: '#09090b',
+  },
   primaryBtn: {
-    backgroundColor: '#0f172a',
-    borderRadius: 8,
-    paddingVertical: 13,
+    backgroundColor: '#18181b',
+    borderRadius: 6,
+    paddingVertical: 10,
     alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryBtnDark: {
+    backgroundColor: '#f4f4f5',
   },
   primaryBtnText: {
     color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  secondaryBtn: {
-    backgroundColor: '#0f172a',
-    borderRadius: 8,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  secondaryBtnText: {
-    color: '#ffffff',
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '600',
   },
-  simulateBtn: {
-    backgroundColor: '#f8fafc',
-    borderColor: '#cbd5e1',
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  simulateBtnText: {
-    color: '#0f172a',
-    fontSize: 12,
-    fontWeight: '700',
+  primaryBtnTextDark: {
+    color: '#09090b',
   },
   outlineBtn: {
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 8,
+    borderColor: '#d4d4d8',
+    backgroundColor: '#ffffff',
+    borderRadius: 6,
     paddingVertical: 10,
     alignItems: 'center',
-    backgroundColor: '#ffffff',
+    justifyContent: 'center',
+  },
+  outlineBtnDark: {
+    borderColor: '#3f3f46',
+    backgroundColor: '#09090b',
   },
   outlineBtnText: {
-    color: '#1e293b',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  msgText: {
+    color: '#18181b',
     fontSize: 12,
     fontWeight: '600',
-    marginTop: 8,
+  },
+  feedbackBox: {
+    marginTop: 10,
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderWidth: 1,
+  },
+  feedbackSuccess: {
+    backgroundColor: '#ecfdf5',
+    borderColor: '#a7f3d0',
+  },
+  feedbackSuccessDark: {
+    backgroundColor: 'rgba(6,78,59,0.35)',
+    borderColor: 'rgba(16,185,129,0.45)',
+  },
+  feedbackError: {
+    backgroundColor: '#fff1f2',
+    borderColor: '#fecdd3',
+  },
+  feedbackErrorDark: {
+    backgroundColor: 'rgba(136,19,55,0.3)',
+    borderColor: 'rgba(244,63,94,0.45)',
+  },
+  feedbackText: {
+    fontSize: 11,
+    fontWeight: '600',
   },
 });
 

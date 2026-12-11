@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   MapPin,
   Clock,
@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Radio,
 } from 'lucide-react';
 import LocationMapPicker from './LocationMapPicker';
 import {
@@ -14,6 +15,7 @@ import {
   saveConnectionConfig,
   saveSettings,
   fetchStatus,
+  submitCheckIn,
 } from '../api';
 
 const DAYS_OF_WEEK = [
@@ -25,6 +27,19 @@ const DAYS_OF_WEEK = [
   { id: 6, label: 'Sat' },
   { id: 0, label: 'Sun' },
 ];
+
+const RADIUS_PRESETS = [50, 100, 150, 250, 500];
+
+function haversineMeters(lat1, lon1, lat2, lon2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 export default function SettingsView({ statusData, onRefreshStatus }) {
   const initialSettings = statusData?.settings || {};
@@ -51,6 +66,14 @@ export default function SettingsView({ statusData, onRefreshStatus }) {
     initialSettings.work_days || [1, 2, 3, 4, 5]
   );
 
+  // Browser Geofencing Engine state (mirrors Mobile Geofencing Engine)
+  const watchIdRef = useRef(null);
+  const checkedInTodayRef = useRef(false);
+  const [geoActive, setGeoActive] = useState(false);
+  const [geoPerm, setGeoPerm] = useState('prompt'); // 'granted' | 'denied' | 'prompt' | 'unsupported'
+  const [geoMsg, setGeoMsg] = useState(null);
+  const [simulating, setSimulating] = useState(false);
+
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsMsg, setSettingsMsg] = useState(null);
 
@@ -73,12 +96,158 @@ export default function SettingsView({ statusData, onRefreshStatus }) {
     setWorkDays(s.work_days || [1, 2, 3, 4, 5]);
   }, [statusData]);
 
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      setGeoPerm('unsupported');
+      return;
+    }
+    if (navigator.permissions && navigator.permissions.query) {
+      navigator.permissions
+        .query({ name: 'geolocation' })
+        .then((res) => {
+          setGeoPerm(res.state);
+          res.onchange = () => setGeoPerm(res.state);
+        })
+        .catch(() => {
+          // Ignore browsers without permissions API
+        });
+    }
+    return () => {
+      if (watchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+    };
+  }, []);
+
   function toggleWorkDay(dayId) {
     setWorkDays((prev) =>
       prev.includes(dayId)
         ? prev.filter((d) => d !== dayId)
         : [...prev, dayId].sort((a, b) => a - b)
     );
+  }
+
+  function handleArmGeofence() {
+    setGeoMsg(null);
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      setGeoMsg({
+        type: 'error',
+        text: 'Geolocation is not supported by this browser.',
+      });
+      return;
+    }
+    const targetLat = Number(latitude);
+    const targetLng = Number(longitude);
+    const targetRadius = Number(radiusMeters) || 100;
+
+    if (
+      Number.isNaN(targetLat) ||
+      Number.isNaN(targetLng) ||
+      (targetLat === 0 && targetLng === 0)
+    ) {
+      setGeoMsg({
+        type: 'error',
+        text: 'Configure valid workplace coordinates before arming geofence.',
+      });
+      return;
+    }
+
+    if (watchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+    }
+
+    checkedInTodayRef.current = false;
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      async (pos) => {
+        setGeoPerm('granted');
+        setGeoActive(true);
+        const dist = haversineMeters(
+          pos.coords.latitude,
+          pos.coords.longitude,
+          targetLat,
+          targetLng
+        );
+        if (dist <= targetRadius && !checkedInTodayRef.current) {
+          checkedInTodayRef.current = true;
+          try {
+            const res = await submitCheckIn({
+              latitude: pos.coords.latitude,
+              longitude: pos.coords.longitude,
+              trigger: 'GEOFENCE',
+              notes: 'Browser live GPS geofence check-in',
+            });
+            setGeoMsg({
+              type: 'success',
+              text: res.already_existed
+                ? `Inside geofence (${Math.round(dist)}m): already marked ${res.status} at ${res.time}.`
+                : `Inside geofence (${Math.round(dist)}m): marked ${res.status} at ${res.time}.`,
+            });
+            if (onRefreshStatus) await onRefreshStatus();
+          } catch (err) {
+            checkedInTodayRef.current = false;
+            setGeoMsg({
+              type: 'error',
+              text: err.message || 'Automatic check-in failed.',
+            });
+          }
+        }
+      },
+      (err) => {
+        if (err.code === 1) setGeoPerm('denied');
+        setGeoActive(false);
+        setGeoMsg({
+          type: 'error',
+          text: err.message || 'Location permission denied or unavailable.',
+        });
+      },
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 10000 }
+    );
+
+    setGeoActive(true);
+    setGeoMsg({
+      type: 'success',
+      text: `Armed Browser Live GPS geofence (${targetRadius}m radius).`,
+    });
+  }
+
+  function handlePauseGeofence() {
+    if (watchIdRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    setGeoActive(false);
+    setGeoMsg({
+      type: 'success',
+      text: 'Geofencing paused on this browser.',
+    });
+  }
+
+  async function handleSimulateEnter() {
+    setSimulating(true);
+    setGeoMsg(null);
+    try {
+      const res = await submitCheckIn({
+        latitude: Number(latitude) || null,
+        longitude: Number(longitude) || null,
+        trigger: 'GEOFENCE',
+        notes: 'Simulated geofence check-in',
+      });
+      if (onRefreshStatus) await onRefreshStatus();
+      setGeoMsg({
+        type: 'success',
+        text: res.already_existed
+          ? `Simulated entry: already checked in today (${res.status} at ${res.time}).`
+          : `Simulated entry: marked ${res.status} at ${res.time}.`,
+      });
+    } catch (err) {
+      setGeoMsg({
+        type: 'error',
+        text: err.message || 'Simulated check-in failed.',
+      });
+    } finally {
+      setSimulating(false);
+    }
   }
 
   async function handleSaveWorkplaceAndSchedule(e) {
@@ -136,8 +305,104 @@ export default function SettingsView({ statusData, onRefreshStatus }) {
     }
   }
 
+  const permLabel =
+    geoPerm === 'granted'
+      ? 'Allowed (While Tab Open)'
+      : geoPerm === 'denied'
+        ? 'Denied'
+        : geoPerm === 'unsupported'
+          ? 'Unsupported'
+          : 'Not Granted';
+
   return (
     <div className="space-y-6">
+      {/* Geofencing Engine Card */}
+      <div className="space-y-4 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-5 sm:p-6">
+        <div className="flex items-center gap-3 border-b border-zinc-100 dark:border-zinc-800 pb-4">
+          <Radio className="h-4 w-4 text-zinc-600 dark:text-zinc-400" />
+          <div>
+            <h2 className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+              Geofencing Engine
+            </h2>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              Monitors live GPS against your workplace radius or simulates a geofence check-in
+            </p>
+          </div>
+        </div>
+
+        <div className="rounded-md bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200/80 dark:border-zinc-800 p-3.5 text-xs space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-zinc-500 dark:text-zinc-400">Status</span>
+            <span
+              className={`font-semibold ${
+                geoActive
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-amber-600 dark:text-amber-400'
+              }`}
+            >
+              {geoActive ? 'ARMED (Browser Live GPS)' : 'INACTIVE'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-zinc-500 dark:text-zinc-400">
+              Location Permission
+            </span>
+            <span
+              className={`font-semibold ${
+                geoPerm === 'granted'
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-amber-600 dark:text-amber-400'
+              }`}
+            >
+              {permLabel}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleArmGeofence}
+            className="rounded-md bg-zinc-900 dark:bg-zinc-100 px-3.5 py-2 text-xs font-medium text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200 transition"
+          >
+            Arm Geofence
+          </button>
+
+          {geoActive && (
+            <button
+              type="button"
+              onClick={handlePauseGeofence}
+              className="rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3.5 py-2 text-xs font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition"
+            >
+              Pause
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleSimulateEnter}
+            disabled={simulating}
+            className="rounded-md border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-3.5 py-2 text-xs font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-60 transition"
+          >
+            {simulating
+              ? 'Triggering Check-In...'
+              : 'Simulate Geofence Entry (Test)'}
+          </button>
+        </div>
+
+        {geoMsg && (
+          <p
+            className={`text-xs font-medium rounded-md px-3.5 py-2 border ${
+              geoMsg.type === 'success'
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900/60'
+                : 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-900/60'
+            }`}
+          >
+            {geoMsg.text}
+          </p>
+        )}
+      </div>
+
       {/* Workplace Geofence & Schedule Form */}
       <form
         onSubmit={handleSaveWorkplaceAndSchedule}
@@ -207,14 +472,33 @@ export default function SettingsView({ statusData, onRefreshStatus }) {
         </div>
 
         {/* Geofence Radius */}
-        <div className="rounded-md bg-zinc-50 dark:bg-zinc-950/60 p-4 border border-zinc-200/80 dark:border-zinc-800">
-          <div className="flex items-center justify-between mb-2">
+        <div className="rounded-md bg-zinc-50 dark:bg-zinc-950/60 p-4 border border-zinc-200/80 dark:border-zinc-800 space-y-3">
+          <div className="flex items-center justify-between">
             <label className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
               Geofence Radius
             </label>
             <span className="rounded bg-zinc-900 dark:bg-zinc-100 px-2 py-0.5 text-xs font-semibold text-white dark:text-zinc-900 tabular-nums">
-              {radiusMeters} meters
+              {radiusMeters}m
             </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {RADIUS_PRESETS.map((preset) => {
+              const active = Number(radiusMeters) === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setRadiusMeters(preset)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium border transition ${
+                    active
+                      ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
+                      : 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  {preset}m
+                </button>
+              );
+            })}
           </div>
           <input
             type="range"
@@ -225,7 +509,7 @@ export default function SettingsView({ statusData, onRefreshStatus }) {
             onChange={(e) => setRadiusMeters(Number(e.target.value))}
             className="w-full accent-zinc-900 dark:accent-zinc-100 cursor-pointer"
           />
-          <div className="flex justify-between text-[11px] text-zinc-400 dark:text-zinc-500 mt-1">
+          <div className="flex justify-between text-[11px] text-zinc-400 dark:text-zinc-500">
             <span>50m (Tight)</span>
             <span>150m (Recommended)</span>
             <span>500m (Wide Campus)</span>

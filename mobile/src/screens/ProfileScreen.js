@@ -8,15 +8,24 @@ const {
   ScrollView,
   StyleSheet,
   ActivityIndicator,
+  Linking,
+  Alert,
 } = require('react-native');
-const { getAuthUser, updateProfile } = require('../api');
+const {
+  getAuthUser,
+  updateProfile,
+  getApkDownloadUrl,
+} = require('../api');
 
 function ProfileScreen({
   statusData,
+  theme = 'light',
+  onToggleTheme,
   onRefreshStatus,
   onReopenSetup,
   onLogout,
 }) {
+  const isDark = theme === 'dark';
   const [username, setUsername] = useState(
     statusData?.user?.username || 'sunil'
   );
@@ -61,57 +70,75 @@ function ProfileScreen({
     }
   }
 
+  async function handleDownloadApk() {
+    try {
+      const url = await getApkDownloadUrl();
+      await Linking.openURL(url);
+    } catch (err) {
+      Alert.alert(
+        'APK Download',
+        err.message || 'Could not open APK download link.'
+      );
+    }
+  }
+
   return (
     <ScrollView
-      style={styles.container}
+      style={[styles.container, isDark && styles.containerDark]}
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled"
     >
-      {/* Minimal User Credentials Card */}
-      <View style={styles.card}>
-        <View style={styles.headerRow}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>
+      {/* 1. User Credentials Card */}
+      <View style={[styles.card, isDark && styles.cardDark]}>
+        <View style={[styles.headerRow, isDark && styles.borderBottomDark]}>
+          <View style={[styles.avatar, isDark && styles.avatarDark]}>
+            <Text style={[styles.avatarText, isDark && styles.avatarTextDark]}>
               {(username || 'U').slice(0, 1).toUpperCase()}
             </Text>
           </View>
           <View>
-            <Text style={styles.cardTitle}>User Profile</Text>
-            <Text style={styles.cardSub}>
+            <Text style={[styles.cardTitle, isDark && styles.textPrimaryDark]}>
+              User Profile
+            </Text>
+            <Text style={[styles.cardSub, isDark && styles.textSecondaryDark]}>
               Update your login username and password
             </Text>
           </View>
         </View>
 
-        <Text style={styles.label}>Username</Text>
+        <Text style={[styles.label, isDark && styles.textSecondaryDark]}>
+          Username
+        </Text>
         <TextInput
-          style={styles.input}
+          style={[styles.input, isDark && styles.inputDark]}
           value={username}
           onChangeText={setUsername}
           autoCapitalize="none"
           autoCorrect={false}
           placeholder="sunil"
-          placeholderTextColor="#94a3b8"
+          placeholderTextColor="#71717a"
         />
 
         <View style={styles.rowBetween}>
-          <Text style={styles.label}>
+          <Text style={[styles.label, isDark && styles.textSecondaryDark]}>
             New Password{' '}
-            <Text style={styles.optionalHint}>(blank to keep current)</Text>
+            <Text style={styles.optionalHint}>(leave blank to keep current)</Text>
           </Text>
           <TouchableOpacity onPress={() => setShowPass((v) => !v)}>
-            <Text style={styles.linkText}>{showPass ? 'Hide' : 'Show'}</Text>
+            <Text style={[styles.linkText, isDark && styles.textSecondaryDark]}>
+              {showPass ? 'Hide' : 'Show'}
+            </Text>
           </TouchableOpacity>
         </View>
         <TextInput
-          style={styles.input}
+          style={[styles.input, isDark && styles.inputDark]}
           value={password}
           onChangeText={setPassword}
           secureTextEntry={!showPass}
           autoCapitalize="none"
           autoCorrect={false}
           placeholder="Enter new password"
-          placeholderTextColor="#94a3b8"
+          placeholderTextColor="#71717a"
         />
 
         {feedback && (
@@ -119,16 +146,20 @@ function ProfileScreen({
             style={[
               styles.feedbackBox,
               feedback.type === 'success'
-                ? styles.feedbackSuccess
-                : styles.feedbackError,
+                ? isDark
+                  ? styles.feedbackSuccessDark
+                  : styles.feedbackSuccess
+                : isDark
+                  ? styles.feedbackErrorDark
+                  : styles.feedbackError,
             ]}
           >
             <Text
               style={[
                 styles.feedbackText,
                 feedback.type === 'success'
-                  ? { color: '#065f46' }
-                  : { color: '#9f1239' },
+                  ? { color: isDark ? '#6ee7b7' : '#065f46' }
+                  : { color: isDark ? '#fda4af' : '#9f1239' },
               ]}
             >
               {feedback.text}
@@ -137,29 +168,116 @@ function ProfileScreen({
         )}
 
         <TouchableOpacity
-          style={[styles.primaryBtn, saving && styles.disabledBtn]}
+          style={[
+            styles.primaryBtn,
+            isDark && styles.primaryBtnDark,
+            saving && styles.disabledBtn,
+          ]}
           onPress={handleSaveProfile}
           disabled={saving}
         >
           {saving ? (
-            <ActivityIndicator color="#ffffff" size="small" />
+            <ActivityIndicator
+              color={isDark ? '#09090b' : '#ffffff'}
+              size="small"
+            />
           ) : (
-            <Text style={styles.primaryBtnText}>Save Changes</Text>
+            <Text
+              style={[
+                styles.primaryBtnText,
+                isDark && styles.primaryBtnTextDark,
+              ]}
+            >
+              Save Changes
+            </Text>
           )}
         </TouchableOpacity>
       </View>
 
-      {/* Session & Setup Actions */}
-      <View style={styles.card}>
-        <Text style={styles.sectionLabel}>SESSION & SETUP</Text>
+      {/* 2. Appearance Switcher Card */}
+      {onToggleTheme && (
+        <View style={[styles.card, isDark && styles.cardDark, styles.splitRow]}>
+          <View style={{ flex: 1, paddingRight: 10 }}>
+            <Text style={[styles.cardTitle, isDark && styles.textPrimaryDark]}>
+              Appearance
+            </Text>
+            <Text style={[styles.cardSub, isDark && styles.textSecondaryDark]}>
+              Currently using {isDark ? 'Dark Mode' : 'Light Mode'}
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={[styles.outlineBtn, isDark && styles.outlineBtnDark]}
+            onPress={onToggleTheme}
+          >
+            <Text
+              style={[styles.outlineBtnText, isDark && styles.textPrimaryDark]}
+            >
+              {isDark ? 'Switch to Light' : 'Switch to Dark'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
-        <TouchableOpacity style={styles.secondaryBtn} onPress={onReopenSetup}>
-          <Text style={styles.secondaryBtnText}>Run Initial Setup</Text>
+      {/* 3. Android Application Download Card */}
+      <View style={[styles.card, isDark && styles.cardDark, styles.splitRow]}>
+        <View style={{ flex: 1, paddingRight: 10 }}>
+          <Text style={[styles.cardTitle, isDark && styles.textPrimaryDark]}>
+            Android Application
+          </Text>
+          <Text style={[styles.cardSub, isDark && styles.textSecondaryDark]}>
+            Download the latest mobile APK for automatic workplace geofencing
+          </Text>
+        </View>
+        <TouchableOpacity
+          style={[styles.smallPrimaryBtn, isDark && styles.primaryBtnDark]}
+          onPress={handleDownloadApk}
+        >
+          <Text
+            style={[
+              styles.primaryBtnText,
+              isDark && styles.primaryBtnTextDark,
+            ]}
+          >
+            Download APK
+          </Text>
         </TouchableOpacity>
+      </View>
 
-        <TouchableOpacity style={styles.logoutBtn} onPress={onLogout}>
-          <Text style={styles.logoutBtnText}>Log Out</Text>
-        </TouchableOpacity>
+      {/* 4. Session & Setup Actions */}
+      <View style={[styles.card, isDark && styles.cardDark]}>
+        <Text style={[styles.sectionLabel, isDark && styles.textSecondaryDark]}>
+          SESSION & SETUP
+        </Text>
+
+        <View style={styles.actionStack}>
+          <TouchableOpacity
+            style={[styles.secondaryBtn, isDark && styles.outlineBtnDark]}
+            onPress={onReopenSetup}
+          >
+            <Text
+              style={[
+                styles.secondaryBtnText,
+                isDark && styles.textPrimaryDark,
+              ]}
+            >
+              Run Initial Setup
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.logoutBtn, isDark && styles.logoutBtnDark]}
+            onPress={onLogout}
+          >
+            <Text
+              style={[
+                styles.logoutBtnText,
+                isDark && { color: '#fda4af' },
+              ]}
+            >
+              Log Out
+            </Text>
+          </TouchableOpacity>
+        </View>
       </View>
     </ScrollView>
   );
@@ -168,19 +286,32 @@ function ProfileScreen({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#fafafa',
+  },
+  containerDark: {
+    backgroundColor: '#09090b',
   },
   content: {
-    padding: 16,
-    gap: 16,
+    padding: 14,
+    gap: 12,
     paddingBottom: 32,
   },
   card: {
     backgroundColor: '#ffffff',
-    borderRadius: 12,
-    padding: 18,
+    borderRadius: 8,
+    padding: 16,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#e4e4e7',
+  },
+  cardDark: {
+    backgroundColor: '#18181b',
+    borderColor: '#27272a',
+  },
+  textPrimaryDark: {
+    color: '#f4f4f5',
+  },
+  textSecondaryDark: {
+    color: '#a1a1aa',
   },
   headerRow: {
     flexDirection: 'row',
@@ -189,40 +320,49 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
     marginBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
+    borderBottomColor: '#f4f4f5',
+  },
+  borderBottomDark: {
+    borderBottomColor: '#27272a',
   },
   avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
-    backgroundColor: '#f1f5f9',
+    width: 36,
+    height: 36,
+    borderRadius: 6,
+    backgroundColor: '#18181b',
     alignItems: 'center',
     justifyContent: 'center',
   },
+  avatarDark: {
+    backgroundColor: '#f4f4f5',
+  },
   avatarText: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0f172a',
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#ffffff',
+  },
+  avatarTextDark: {
+    color: '#09090b',
   },
   cardTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#0f172a',
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#18181b',
   },
   cardSub: {
     fontSize: 11,
-    color: '#64748b',
+    color: '#71717a',
     marginTop: 2,
   },
   label: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '600',
-    color: '#334155',
-    marginBottom: 6,
+    color: '#3f3f46',
+    marginBottom: 5,
   },
   optionalHint: {
     fontWeight: '400',
-    color: '#94a3b8',
+    color: '#a1a1aa',
   },
   rowBetween: {
     flexDirection: 'row',
@@ -230,89 +370,144 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   linkText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '600',
-    color: '#334155',
+    color: '#52525b',
   },
   input: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#fafafa',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 10,
-    paddingHorizontal: 13,
-    paddingVertical: 10,
+    borderColor: '#e4e4e7',
+    borderRadius: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
     fontSize: 13,
-    color: '#0f172a',
+    color: '#18181b',
     marginBottom: 12,
   },
+  inputDark: {
+    backgroundColor: '#09090b',
+    borderColor: '#3f3f46',
+    color: '#f4f4f5',
+  },
   primaryBtn: {
-    backgroundColor: '#0f172a',
-    borderRadius: 10,
-    paddingVertical: 12,
+    backgroundColor: '#18181b',
+    borderRadius: 6,
+    paddingVertical: 11,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 4,
   },
+  smallPrimaryBtn: {
+    backgroundColor: '#18181b',
+    borderRadius: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryBtnDark: {
+    backgroundColor: '#f4f4f5',
+  },
   primaryBtnText: {
     color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  primaryBtnTextDark: {
+    color: '#09090b',
   },
   disabledBtn: {
     opacity: 0.6,
   },
-  feedbackBox: {
-    padding: 10,
-    borderRadius: 10,
-    marginBottom: 10,
+  splitRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
-  feedbackSuccess: {
-    backgroundColor: '#ecfdf5',
+  outlineBtn: {
+    backgroundColor: '#fafafa',
     borderWidth: 1,
-    borderColor: '#a7f3d0',
+    borderColor: '#e4e4e7',
+    borderRadius: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    alignItems: 'center',
   },
-  feedbackError: {
-    backgroundColor: '#fff1f2',
-    borderWidth: 1,
-    borderColor: '#fecdd3',
+  outlineBtnDark: {
+    backgroundColor: '#09090b',
+    borderColor: '#3f3f46',
   },
-  feedbackText: {
+  outlineBtnText: {
+    color: '#27272a',
     fontSize: 12,
     fontWeight: '600',
   },
-  sectionLabel: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#94a3b8',
-    letterSpacing: 0.5,
-    marginBottom: 12,
-  },
-  secondaryBtn: {
-    backgroundColor: '#f8fafc',
+  feedbackBox: {
+    padding: 10,
+    borderRadius: 6,
+    marginBottom: 10,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 12,
-    paddingVertical: 11,
-    alignItems: 'center',
+  },
+  feedbackSuccess: {
+    backgroundColor: '#ecfdf5',
+    borderColor: '#a7f3d0',
+  },
+  feedbackSuccessDark: {
+    backgroundColor: 'rgba(6,78,59,0.35)',
+    borderColor: 'rgba(16,185,129,0.45)',
+  },
+  feedbackError: {
+    backgroundColor: '#fff1f2',
+    borderColor: '#fecdd3',
+  },
+  feedbackErrorDark: {
+    backgroundColor: 'rgba(136,19,55,0.3)',
+    borderColor: 'rgba(244,63,94,0.45)',
+  },
+  feedbackText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  sectionLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#a1a1aa',
+    letterSpacing: 0.5,
     marginBottom: 10,
   },
+  actionStack: {
+    gap: 8,
+  },
+  secondaryBtn: {
+    backgroundColor: '#fafafa',
+    borderWidth: 1,
+    borderColor: '#e4e4e7',
+    borderRadius: 6,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
   secondaryBtnText: {
-    color: '#334155',
-    fontSize: 13,
-    fontWeight: '700',
+    color: '#3f3f46',
+    fontSize: 12,
+    fontWeight: '600',
   },
   logoutBtn: {
     backgroundColor: '#fff1f2',
     borderWidth: 1,
     borderColor: '#fecdd3',
-    borderRadius: 12,
-    paddingVertical: 11,
+    borderRadius: 6,
+    paddingVertical: 10,
     alignItems: 'center',
+  },
+  logoutBtnDark: {
+    backgroundColor: 'rgba(136,19,55,0.3)',
+    borderColor: 'rgba(244,63,94,0.45)',
   },
   logoutBtnText: {
     color: '#be123c',
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '600',
   },
 });
 

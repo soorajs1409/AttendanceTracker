@@ -8,6 +8,10 @@ const {
   getPendingCheckIns,
   flushPendingCheckIns,
   setDayAttendance,
+  importAttendanceFile,
+  getExportExcelUrl,
+  getApkDownloadUrl,
+  formatTime24h,
   isOnboardingCompleted,
   setOnboardingCompleted,
   resetOnboarding,
@@ -364,5 +368,57 @@ describe('Attendance Tracker — Stage 3 Mobile Geofencing & Offline Queue Tests
     await logoutUser(mobileStorage);
     const afterLogout = await getAuthUser(mobileStorage);
     assert.equal(afterLogout, null);
+  });
+
+  it('supports mobile spreadsheet import, export/APK URLs, and full day editing fields (logout, NSA, on-call, remarks)', async () => {
+    const csvSample = [
+      'Date,Day,Login,Logout,Description,NSA,ON Call,Remarks',
+      '2026-04-06,Mon,12:00,22:00,WFO,Yes,,rcvd',
+      '2026-04-07,Tue,12:00,22:00,WFH - Patch,Yes,Yes,',
+    ].join('\n');
+
+    const impRes = await importAttendanceFile(
+      { filename: 'april.csv', csvText: csvSample, mode: 'merge' },
+      { storage: mobileStorage, fetchImpl: fetchBridge }
+    );
+    assert.equal(impRes.success, true);
+    assert.equal(impRes.imported_records, 2);
+
+    const saved = dbStore.getAttendanceByDate('2026-04-07');
+    assert.equal(saved.status, 'WFH');
+    assert.equal(saved.check_in_time, '12:00:00');
+    assert.equal(saved.check_out_time, '22:00:00');
+    assert.equal(saved.nsa, 1);
+    assert.equal(saved.on_call, 1);
+    assert.equal(formatTime24h(saved.check_in_time), '12:00');
+
+    const editRes = await setDayAttendance(
+      '2026-04-08',
+      {
+        status: null,
+        time: '14:00',
+        check_out_time: '16:30',
+        nsa: false,
+        on_call: true,
+        notes: 'Weekend CR support',
+        remarks: 'rcvd',
+      },
+      { storage: mobileStorage, fetchImpl: fetchBridge }
+    );
+    assert.equal(editRes.success, true);
+    assert.equal(editRes.record.on_call, 1);
+    assert.equal(editRes.record.remarks, 'rcvd');
+
+    const exportUrl = await getExportExcelUrl(
+      { month: '2026-04' },
+      mobileStorage
+    );
+    assert.equal(
+      exportUrl,
+      `http://homelab.local:3000/api/export?month=2026-04&api_key=${TEST_KEY}`
+    );
+
+    const apkUrl = await getApkDownloadUrl(mobileStorage);
+    assert.equal(apkUrl, 'http://homelab.local:3000/attendance-tracker.apk');
   });
 });

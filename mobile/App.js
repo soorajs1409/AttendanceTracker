@@ -7,6 +7,8 @@ const {
   StyleSheet,
   AppState,
   ActivityIndicator,
+  Linking,
+  Alert,
 } = require('react-native');
 const { StatusBar } = require('expo-status-bar');
 const {
@@ -30,11 +32,12 @@ const {
   logoutUser,
   getTheme,
   saveTheme,
+  getApkDownloadUrl,
 } = require('./src/api');
 const { getGeofenceStatus } = require('./src/geofence');
 
 const TABS = [
-  { id: 'dashboard', label: 'Dashboard' },
+  { id: 'dashboard', label: 'Overview' },
   { id: 'history', label: 'Calendar' },
   { id: 'settings', label: 'Settings' },
   { id: 'profile', label: 'Profile' },
@@ -62,6 +65,18 @@ function MainShell() {
     setTheme(next);
     await saveTheme(next);
   }, [theme]);
+
+  const handleDownloadApk = useCallback(async () => {
+    try {
+      const url = await getApkDownloadUrl();
+      await Linking.openURL(url);
+    } catch (err) {
+      Alert.alert(
+        'APK Download',
+        err.message || 'Could not open APK download URL.'
+      );
+    }
+  }, []);
 
   const refreshGeofenceState = useCallback(async () => {
     const st = await getGeofenceStatus();
@@ -145,6 +160,8 @@ function MainShell() {
       >
         <StatusBar style={isDark ? 'light' : 'dark'} />
         <LoginScreen
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
           onLoginSuccess={async ({ user, settings }) => {
             setAuthUserState(user);
             if (settings) {
@@ -169,6 +186,9 @@ function MainShell() {
       >
         <StatusBar style={isDark ? 'light' : 'dark'} />
         <OnboardingScreen
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          initialSettings={statusData?.settings}
           onComplete={async () => {
             setIsOnboarded(true);
             await loadAll();
@@ -205,18 +225,26 @@ function MainShell() {
 
         <View style={styles.headerRight}>
           <TouchableOpacity
-            style={[styles.themeBtn, isDark && styles.themeBtnDark]}
-            onPress={handleToggleTheme}
+            style={[styles.headerBtn, isDark && styles.headerBtnDark]}
+            onPress={handleDownloadApk}
           >
-            <Text style={[styles.themeBtnText, isDark && styles.themeBtnTextDark]}>
-              {isDark ? 'Light' : 'Dark'}
+            <Text
+              style={[styles.headerBtnText, isDark && styles.headerBtnTextDark]}
+            >
+              Get App
             </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={[
               styles.syncPill,
-              connError ? styles.syncPillOffline : styles.syncPillOnline,
+              connError
+                ? isDark
+                  ? styles.syncPillOfflineDark
+                  : styles.syncPillOffline
+                : isDark
+                  ? styles.syncPillOnlineDark
+                  : styles.syncPillOnline,
             ]}
             onPress={() => {
               if (connError) setActiveTab('settings');
@@ -226,16 +254,35 @@ function MainShell() {
             <View
               style={[
                 styles.syncDot,
-                { backgroundColor: connError ? '#e11d48' : '#059669' },
+                { backgroundColor: connError ? '#e11d48' : '#10b981' },
               ]}
             />
             <Text
               style={[
                 styles.syncText,
-                { color: connError ? '#9f1239' : '#065f46' },
+                {
+                  color: connError
+                    ? isDark
+                      ? '#fda4af'
+                      : '#9f1239'
+                    : isDark
+                      ? '#a1a1aa'
+                      : '#52525b',
+                },
               ]}
             >
               {connError ? 'Offline' : 'Synced'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.headerBtn, isDark && styles.headerBtnDark]}
+            onPress={handleToggleTheme}
+          >
+            <Text
+              style={[styles.headerBtnText, isDark && styles.headerBtnTextDark]}
+            >
+              {isDark ? 'Light' : 'Dark'}
             </Text>
           </TouchableOpacity>
         </View>
@@ -243,12 +290,23 @@ function MainShell() {
 
       {/* Disconnected Callout Banner */}
       {connError && activeTab !== 'settings' ? (
-        <View style={styles.connBanner}>
+        <View style={[styles.connBanner, isDark && styles.connBannerDark]}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.connBannerTitle}>
-              Cannot reach centralized server
+            <Text
+              style={[
+                styles.connBannerTitle,
+                isDark && styles.connBannerTitleDark,
+              ]}
+            >
+              Server connection unavailable
             </Text>
-            <Text style={styles.connBannerSub} numberOfLines={2}>
+            <Text
+              style={[
+                styles.connBannerSub,
+                isDark && styles.connBannerSubDark,
+              ]}
+              numberOfLines={2}
+            >
               {connError}
             </Text>
           </View>
@@ -256,7 +314,7 @@ function MainShell() {
             style={styles.connBannerBtn}
             onPress={() => setActiveTab('settings')}
           >
-            <Text style={styles.connBannerBtnText}>Configure</Text>
+            <Text style={styles.connBannerBtnText}>Configure Server</Text>
           </TouchableOpacity>
         </View>
       ) : null}
@@ -289,16 +347,15 @@ function MainShell() {
             geofenceState={geofenceState}
             onRefreshStatus={loadAll}
             onRefreshGeofence={refreshGeofenceState}
-            onResetOnboarding={async () => {
-              await resetOnboarding();
-              setIsOnboarded(false);
-            }}
+            theme={theme}
           />
         )}
 
         {activeTab === 'profile' && (
           <ProfileScreen
             statusData={statusData}
+            theme={theme}
+            onToggleTheme={handleToggleTheme}
             onRefreshStatus={loadAll}
             onReopenSetup={async () => {
               await resetOnboarding();
@@ -378,14 +435,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   header: {
-    paddingHorizontal: 16,
-    paddingVertical: 11,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: '#e4e4e7',
     backgroundColor: '#ffffff',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
   headerDark: {
     backgroundColor: '#09090b',
@@ -394,16 +452,17 @@ const styles = StyleSheet.create({
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
+    flexShrink: 1,
   },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
   logoBadge: {
-    width: 30,
-    height: 30,
+    width: 28,
+    height: 28,
     borderRadius: 6,
     backgroundColor: '#18181b',
     alignItems: 'center',
@@ -422,7 +481,7 @@ const styles = StyleSheet.create({
     color: '#09090b',
   },
   headerTitle: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
     color: '#18181b',
   },
@@ -436,42 +495,50 @@ const styles = StyleSheet.create({
   headerSubDark: {
     color: '#a1a1aa',
   },
-  themeBtn: {
-    paddingHorizontal: 9,
+  headerBtn: {
+    paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 5,
     borderWidth: 1,
-    borderColor: '#d4d4d8',
-    backgroundColor: '#fafafa',
+    borderColor: '#e4e4e7',
+    backgroundColor: '#ffffff',
   },
-  themeBtnDark: {
-    borderColor: '#3f3f46',
+  headerBtnDark: {
+    borderColor: '#27272a',
     backgroundColor: '#18181b',
   },
-  themeBtnText: {
+  headerBtnText: {
     fontSize: 11,
     fontWeight: '600',
     color: '#3f3f46',
   },
-  themeBtnTextDark: {
-    color: '#e4e4e7',
+  headerBtnTextDark: {
+    color: '#d4d4d8',
   },
   syncPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 9,
+    gap: 5,
+    paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 5,
     borderWidth: 1,
   },
   syncPillOnline: {
-    backgroundColor: '#ecfdf5',
-    borderColor: '#a7f3d0',
+    backgroundColor: '#fafafa',
+    borderColor: '#e4e4e7',
+  },
+  syncPillOnlineDark: {
+    backgroundColor: '#18181b',
+    borderColor: '#27272a',
   },
   syncPillOffline: {
     backgroundColor: '#fff1f2',
     borderColor: '#fecdd3',
+  },
+  syncPillOfflineDark: {
+    backgroundColor: 'rgba(136,19,55,0.28)',
+    borderColor: 'rgba(159,18,57,0.6)',
   },
   syncDot: {
     width: 6,
@@ -486,23 +553,33 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff1f2',
     borderBottomWidth: 1,
     borderBottomColor: '#fecdd3',
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingVertical: 10,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+  },
+  connBannerDark: {
+    backgroundColor: 'rgba(136,19,55,0.25)',
+    borderBottomColor: 'rgba(159,18,57,0.55)',
   },
   connBannerTitle: {
     fontSize: 12,
     fontWeight: '600',
     color: '#881337',
   },
+  connBannerTitleDark: {
+    color: '#fecdd3',
+  },
   connBannerSub: {
     fontSize: 11,
-    color: '#9f1239',
+    color: '#be123c',
+  },
+  connBannerSubDark: {
+    color: '#fda4af',
   },
   connBannerBtn: {
-    backgroundColor: '#18181b',
+    backgroundColor: '#e11d48',
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 5,
@@ -558,7 +635,7 @@ const styles = StyleSheet.create({
     color: '#71717a',
   },
   tabLabelDark: {
-    color: '#a1a1aa',
+    color: '#71717a',
   },
   tabLabelActive: {
     color: '#18181b',
